@@ -120,6 +120,7 @@ td.n,th.n{text-align:left;direction:ltr;white-space:nowrap}
 .doc .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
 .spin{display:inline-block;width:16px;height:16px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sp .8s linear infinite;vertical-align:middle}
 @keyframes sp{to{transform:rotate(360deg)}}
+#refreshBtn.on{animation:sp .8s linear infinite}
 .modal{position:fixed;inset:0;background:rgba(15,42,68,.55);z-index:80;display:flex;align-items:flex-end;justify-content:center}
 .modal .box{background:#fff;width:100%;max-width:760px;max-height:88vh;overflow:auto;border-radius:18px 18px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom))}
 @media(min-width:760px){.modal{align-items:center}.modal .box{border-radius:18px}}
@@ -147,6 +148,7 @@ td.n,th.n{text-align:left;direction:ltr;white-space:nowrap}
   <button class="back" id="backBtn" style="display:none">→</button>
   <h1 id="hTitle" onclick="companyPicker()" style="cursor:pointer"></h1>
   <span class="rateTag" id="rateTag" onclick="go('settings')"></span>
+  <button class="back" id="refreshBtn" onclick="DB.refresh(true)" title="تحديث" style="padding:6px 10px">⟳</button>
   <span class="mode" id="modeTag">محلي</span>
 </header>
 <main id="app"></main>
@@ -158,6 +160,7 @@ td.n,th.n{text-align:left;direction:ltr;white-space:nowrap}
   <button data-v="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>الإعدادات</button>
 </nav>
 <div class="toast" id="toast"></div>
+<script src="firebase-config.js"></script>
 <div id="modalHost"></div>
 
 <script>
@@ -175,6 +178,8 @@ const DOCK={
   bl:{t:'بوليصة الشحن (B/L)',ic:'🚢',ai:true}
 };
 const EGP='ج.م';
+/* كود Firebase يُقرأ من ملف firebase-config.js المنفصل — فتحديث index.html لا يمسحه */
+const FIREBASE_CONFIG = (window.FIREBASE_CONFIG&&window.FIREBASE_CONFIG.projectId&&!/الصق/.test(window.FIREBASE_CONFIG.projectId))?window.FIREBASE_CONFIG:null;
 const DEVICE=JSON.parse(localStorage.getItem('shp_settings')||'{}');
 const S={fbConfig:DEVICE.fbConfig,provider:DEVICE.provider||'gemini',gKey:DEVICE.gKey,gModel:DEVICE.gModel||'gemini-3.5-flash',gModelSearch:DEVICE.gModelSearch||'gemini-2.5-flash',
   apiKey:DEVICE.apiKey,model:DEVICE.model||'claude-sonnet-5-5'}; // إعدادات هذا الجهاز فقط
@@ -215,16 +220,17 @@ const DB={
   mode:'local',companies:[],cid:null,shipments:[],agents:[],fs:null,user:null,unsubs:[],loaded:false,
   async init(){
     try{indexedDB.deleteDatabase('shp_files')}catch(e){}
-    if(S.fbConfig){
+    const fbc=FIREBASE_CONFIG||S.fbConfig;
+    if(fbc){
       try{
         await loadScript(FB+'firebase-app-compat.js');
         await loadScript(FB+'firebase-auth-compat.js');
         await loadScript(FB+'firebase-firestore-compat.js');
-        firebase.initializeApp(S.fbConfig);
+        firebase.initializeApp(fbc);
         this.fs=firebase.firestore();
         try{await this.fs.enablePersistence({synchronizeTabs:true})}catch(e){}
         this.mode='cloud';
-        await new Promise(res=>firebase.auth().onAuthStateChanged(u=>{this.user=u;if(u)this.watchCompanies();render();res()}));
+        await new Promise(res=>firebase.auth().onAuthStateChanged(u=>{this.user=u;if(u){this.watchCompanies();syncUserPrefs(u)}render();res()}));
         return;
       }catch(e){console.error(e);toast('تعذر الاتصال بـ Firebase — تم التشغيل محلياً')}
     }
@@ -282,6 +288,31 @@ const DB={
     if(this.mode==='cloud')this.ref(col).doc(id).delete();
     else this.persistLocal();
   },
+  /* تحديث فوري من السيرفر: عند الرجوع للبرنامج، عند رجوع الإنترنت، أو بزر ⟳ */
+  async refresh(manual){
+    if(this._refreshing||(!manual&&Date.now()-(this._lastRefresh||0)<3000))return;
+    this._refreshing=true;this._lastRefresh=Date.now();
+    const btn=$('#refreshBtn');btn&&btn.classList.add('on');
+    try{
+      if(this.mode==='cloud'&&this.user&&this.cid){
+        await this.fs.disableNetwork();await this.fs.enableNetwork(); // إعادة تشغيل الاتصال المباشر
+        const cid=this.cid;
+        const [cs,sh,ag,cf]=await Promise.all([this.fs.collection('companies').get({source:'server'}),this.ref('shipments').get({source:'server'}),
+          this.ref('agents').get({source:'server'}),this.ref('config').doc('main').get({source:'server'})]);
+        if(cid===this.cid){
+          this.companies=cs.docs.map(d=>d.data()).sort((a,b)=>(a.createdAt||0)-(b.createdAt||0));
+          this.shipments=sh.docs.map(d=>d.data());this.agents=ag.docs.map(d=>d.data());
+          if(cf.exists)Object.assign(CFG,cf.data());
+        }
+        if(manual)toast('✅ تم التحديث');
+      }else if(this.mode==='local'&&this.cid){
+        const d=JSON.parse(localStorage.getItem('shp_data_'+this.cid)||'{}');this.shipments=d.shipments||[];this.agents=d.agents||[];
+        Object.assign(CFG,JSON.parse(localStorage.getItem('shp_cfg_'+this.cid)||'{}'));
+        if(manual)toast('وضع محلي — لا يوجد مزامنة');
+      }
+    }catch(e){console.warn(e);if(manual)toast('⚠️ لا يوجد اتصال بالإنترنت',3000)}
+    this._refreshing=false;btn&&btn.classList.remove('on');safeRender();
+  },
   saveCompany(c){
     if(!this.companies.some(x=>x.id===c.id))this.companies.push(c);
     if(this.mode==='cloud')this.fs.collection('companies').doc(c.id).set(JSON.parse(JSON.stringify(c)));else this.saveCompaniesLocal();
@@ -289,6 +320,18 @@ const DB={
 };
 const compName=()=>DB.companies.find(c=>c.id===DB.cid)?.name||'';
 const compColor=()=>DB.companies.find(c=>c.id===DB.cid)?.color||COLORS[0];
+/* مزامنة مفتاح الذكاء الاصطناعي مع حسابك: تدخله مرة وبيوصل لكل أجهزتك */
+const PREF_KEYS=['provider','gKey','gModel','gModelSearch','apiKey','model'];
+async function syncUserPrefs(u){
+  try{
+    const ref=DB.fs.collection('users').doc(u.uid);const d=await ref.get();
+    const remote=d.exists?d.data():{};let changed=false;
+    PREF_KEYS.forEach(k=>{if(remote[k]&&remote[k]!==S[k]){S[k]=remote[k];changed=true}});
+    if(changed){saveLocalSettings();safeRender()}
+    if(PREF_KEYS.some(k=>S[k]&&!remote[k]))pushUserPrefs();
+  }catch(e){console.warn(e)}
+}
+function pushUserPrefs(){if(DB.mode!=='cloud'||!DB.user)return;const o={};PREF_KEYS.forEach(k=>{if(S[k])o[k]=S[k]});DB.fs.collection('users').doc(DB.user.uid).set(o,{merge:true})}
 function saveLocalSettings(){const {fbConfig,provider,gKey,gModel,gModelSearch,apiKey,model}=S;localStorage.setItem('shp_settings',JSON.stringify({fbConfig,provider,gKey,gModel,gModelSearch,apiKey,model}))}
 function saveCfg(){
   if(DB.mode==='cloud'&&DB.user)DB.ref('config').doc('main').set(JSON.parse(JSON.stringify(CFG)),{merge:true});
@@ -1034,13 +1077,13 @@ function renderSettings(){
     <div class="small muted" style="margin-top:8px">⚠️ بالخطة المجانية، Google قد تستخدم المحتوى المُرسل لتحسين منتجاتها — يعني صور الفواتير اللي بتقرأها.</div>`
     :`<label class="f">مفتاح Claude API<input id="setKey" type="password" autocomplete="off" value="${esc(S.apiKey||'')}" placeholder="sk-ant-..." style="direction:ltr"></label>
     <label class="f" style="margin-top:8px">الموديل<input id="setModel" value="${esc(S.model||'claude-sonnet-5-5')}" style="direction:ltr"></label>`}
-    <div class="small muted" style="margin-top:8px">المفتاح يُحفظ على هذا الجهاز فقط، ويخدم الشركتين.</div>
+    <div class="small muted" style="margin-top:8px">${DB.user?'المفتاح بيتزامن مع حسابك — بتدخله مرة وبيوصل لكل أجهزتك، ويخدم الشركتين.':'المفتاح يُحفظ على هذا الجهاز، ويخدم الشركتين.'}</div>
     <button class="btn" style="margin-top:10px" onclick="saveAI()">حفظ</button> ${hasAI()?'<button class="btn o" onclick="testAI()">اختبار المفتاح</button>':''}</div>
   <div class="card"><h3>☁️ Firebase (مزامنة بين الأجهزة)</h3>
     <p class="small muted">الحالة: <b>${DB.mode==='cloud'?'متصل'+(DB.user?' — '+esc(DB.user.email):''):'تخزين محلي على هذا الجهاز فقط'}</b></p>
-    <textarea id="fbCfg" style="min-height:130px;direction:ltr;text-align:left;font-family:monospace;font-size:12px" placeholder='const firebaseConfig = { apiKey: "...", authDomain: "...", projectId: "...", ... };'>${S.fbConfig?esc(JSON.stringify(S.fbConfig,null,2)):''}</textarea>
+${FIREBASE_CONFIG?`<div class="hl small">✅ كود Firebase مدمج بالبرنامج — كل الأجهزة بتتصل تلقائياً، بس سجّل دخول.</div><div class="row" style="margin-top:10px">`:`    <textarea id="fbCfg" style="min-height:130px;direction:ltr;text-align:left;font-family:monospace;font-size:12px" placeholder='const firebaseConfig = { apiKey: "...", authDomain: "...", projectId: "...", ... };'>${S.fbConfig?esc(JSON.stringify(S.fbConfig,null,2)):''}</textarea>
     <div class="row" style="margin-top:10px"><button class="btn" onclick="saveFb()">حفظ والاتصال</button>
-    ${S.fbConfig?'<button class="btn d" onclick="clearFb()">فصل Firebase</button>':''}
+    `}${S.fbConfig&&!FIREBASE_CONFIG?'<button class="btn d" onclick="clearFb()">فصل Firebase</button>':''}
     ${DB.user?'<button class="btn o" onclick="firebase.auth().signOut()">تسجيل خروج</button>':''}
     ${DB.mode==='cloud'&&hasLocalData()?'<button class="btn o" onclick="uploadLocal()">⬆️ رفع البيانات المحلية</button>':''}</div></div>
   <div class="card"><h3>💾 نسخ احتياطي — ${esc(compName())}</h3><div class="row">
@@ -1082,7 +1125,7 @@ function saveTrackCfg(){CFG.autoTrack=$('#setAuto').checked;CFG.trackHours=num($
 function saveAI(){
   if(S.provider==='claude'){S.apiKey=$('#setKey').value.trim();S.model=$('#setModel').value.trim()||'claude-sonnet-5-5'}
   else{S.gKey=$('#setGKey').value.trim();S.gModel=$('#setGModel').value.trim()||'gemini-3.5-flash';S.gModelSearch=$('#setGModelS').value.trim()||'gemini-2.5-flash'}
-  saveLocalSettings();render();toast('تم الحفظ');
+  saveLocalSettings();pushUserPrefs();render();toast('تم الحفظ');
 }
 async function testAI(){toast('جاري الاختبار...');try{const t=await callAI([{type:'text',text:'Reply with just: OK'}],{maxTokens:20});toast('✅ المفتاح يعمل: '+t.trim())}catch(e){toast('❌ '+e.message,5000)}}
 function saveFb(){
@@ -1150,6 +1193,10 @@ function addSample(){
 /* ======================================================
    تشغيل
 ====================================================== */
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')DB.refresh()});
+window.addEventListener('focus',()=>DB.refresh());
+window.addEventListener('online',()=>DB.refresh());
+window.addEventListener('pageshow',e=>{if(e.persisted)DB.refresh()});
 (async()=>{$('#app').innerHTML='<div class="empty"><span class="spin"></span> جاري التحميل...</div>';await DB.init();render()})();
 </script>
 </body>
