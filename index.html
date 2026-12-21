@@ -171,12 +171,6 @@ const STAGES=['تم الطلب','جاهز للشحن','تم الشحن','في ا
 const STAGE_IC=['📝','📦','🚢','🌊','⚓','🛃','🏭'];
 const INV_CURS=['USD','CNY','EUR','AED','SAR','GBP','TRY','INR','JPY'];
 const COST_TYPES=['أجور التخليص','رسوم جمركية','ضريبة القيمة المضافة','أجور البنك','أرضيات وتخزين','نقل داخلي','تحميل وتنزيل','تأمين','فحص ومواصفات','عمولة مستخلص','أخرى'];
-const DOCK={
-  proforma:{t:'الفاتورة الأولية (بروفورما)',ic:'📄',ai:true},
-  invoice:{t:'الفاتورة النهائية',ic:'🧾',ai:true},
-  packing:{t:'قائمة التعبئة (باكينج ليست)',ic:'📦',ai:true},
-  bl:{t:'بوليصة الشحن (B/L)',ic:'🚢',ai:true}
-};
 const EGP='ج.م';
 /* كود Firebase يُقرأ من ملف firebase-config.js المنفصل — فتحديث index.html لا يمسحه */
 const FIREBASE_CONFIG = (window.FIREBASE_CONFIG&&window.FIREBASE_CONFIG.projectId&&!/الصق/.test(window.FIREBASE_CONFIG.projectId))?window.FIREBASE_CONFIG:null;
@@ -265,14 +259,14 @@ const DB={
     this.shipments=[];this.agents=[];for(const k in CFG)delete CFG[k];Object.assign(CFG,CFG_DEFAULT);
     this.loaded=false;closeModal();view={...view,v:'dash',id:null};
     if(this.mode==='cloud'){
-      let n=0;const done=()=>{if(++n===3&&!this.loaded){this.loaded=true;setTimeout(autoTrack,3000)}};
+      let n=0;const done=()=>{if(++n===3&&!this.loaded){this.loaded=true;0}};
       ['shipments','agents'].forEach(col=>this.unsubs.push(this.ref(col).onSnapshot(snap=>{this[col]=snap.docs.map(d=>d.data());done();safeRender()},err=>toast('خطأ Firestore: '+err.code,4000))));
       this.unsubs.push(this.ref('config').doc('main').onSnapshot(d=>{if(d.exists)Object.assign(CFG,d.data());done();safeRender()}));
     }else{
       const d=JSON.parse(localStorage.getItem('shp_data_'+id)||'{}');
       this.shipments=d.shipments||[];this.agents=d.agents||[];
       Object.assign(CFG,JSON.parse(localStorage.getItem('shp_cfg_'+id)||'{}'));
-      this.loaded=true;setTimeout(autoTrack,3000);
+      this.loaded=true;0;
     }
     render();scrollTo(0,0);if(!silent)toast('🏢 '+compName());
   },
@@ -337,8 +331,6 @@ function saveCfg(){
   if(DB.mode==='cloud'&&DB.user)DB.ref('config').doc('main').set(JSON.parse(JSON.stringify(CFG)),{merge:true});
   else localStorage.setItem('shp_cfg_'+DB.cid,JSON.stringify(CFG));
 }
-/* الملفات لا تُحفظ: تبقى في الذاكرة فقط لحين قراءتها ثم تُحذف */
-const memFiles={};
 
 /* ======================================================
    الحسابات — كل شيء يتحول للدولار ثم للجنيه بسعر الشحنة
@@ -451,7 +443,6 @@ function renderDash(){
   const changed=active.filter(s=>{const l=(s.trackLog||[]).slice(-1)[0];return l&&l.changed&&Date.now()-l.at<3*864e5});
   const counts=STAGES.map((_,i)=>all.filter(s=>(s.stage||0)===i).length);const mx=Math.max(1,...counts);
   let alerts=rateWarn;
-  changed.forEach(s=>{const l=s.trackLog.slice(-1)[0];alerts+=`<div class="alert v" onclick="openShip('${s.id}','track')">🛰️<div class="sp"><b>${esc(s.title||s.ref)}</b><div class="small">تغيّر موعد الوصول: ${fdate(l.prevEta)} ← ${fdate(l.eta)}</div></div></div>`});
   late.forEach(s=>alerts+=`<div class="alert r" onclick="openShip('${s.id}','track')">⏰<div class="sp"><b>${esc(s.title||s.ref)}</b><div class="small">متأخرة ${-C[s.id].dur.toEta} يوم عن الموعد (${fdate(s.eta)})</div></div><span class="pill st${s.stage||0}">${STAGES[s.stage||0]}</span></div>`);
   soon.forEach(s=>alerts+=`<div class="alert a" onclick="openShip('${s.id}','track')">📅<div class="sp"><b>${esc(s.title||s.ref)}</b><div class="small">${C[s.id].dur.toEta===0?'متوقع وصولها اليوم':'متوقع وصولها خلال '+C[s.id].dur.toEta+' يوم'}</div></div></div>`);
   owed.slice(0,5).forEach(s=>alerts+=`<div class="alert b" onclick="openShip('${s.id}','money')">💸<div class="sp"><b>${esc(s.title||s.ref)}</b><div class="small">متبقي للمورد ${usd(C[s.id].remainUSD)}</div></div></div>`);
@@ -481,7 +472,7 @@ function shipCard(s){
     <span class="pill ${c.late?'late':'st'+st}">${c.late?'متأخرة · ':''}${STAGE_IC[st]} ${STAGES[st]}</span></div>
     <div class="row small muted" style="margin-top:8px">
       <span>💰 ${usd(c.goodsUSD)}</span>
-      ${st<6?`<span>📅 الوصول: ${fdate(s.eta)}</span>${c.dur.sofar!=null?`<span>⏳ ${c.dur.sofar} يوم</span>`:''}${lastT&&lastT.location?`<span>🛰️ ${esc(lastT.location)}</span>`:''}`
+      ${st<6?`<span>📅 الوصول: ${fdate(s.eta)}</span>${c.dur.sofar!=null?`<span>⏳ ${c.dur.sofar} يوم</span>`:''}`
         :`<span>✅ ${dTxt(c.dur.total)}</span><span>🧮 مصاريف ${fmt(c.uplift,1)}%</span><span>💱 ${fmt(c.rate,2)}</span>`}
     </div>
     <div class="prog"><i style="width:${st/6*100}%"></i></div></div>`;
@@ -496,7 +487,7 @@ function renderList(){
     if(view.filter==='late'&&!calc(s).late)return false;
     if(!q)return true;
     const ag=DB.agents.find(a=>a.id===s.agentId);
-    return [s.ref,s.title,s.supplier,s.invoiceNo,s.piNo,s.containerNo,s.blNo,s.vessel,s.origin,ag?.name,...(s.items||[]).map(i=>i.name)].join(' ').toLowerCase().includes(q);
+    return [s.ref,s.title,s.supplier,s.invoiceNo,s.piNo,s.containerNo,s.blNo,s.vessel,s.origin,ag?.name,...(s.items||[]).map(i=>i.name+' '+(i.type||''))].join(' ').toLowerCase().includes(q);
   }).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
   const f=(k,t)=>`<button class="${view.filter===k?'on':''}" onclick="view.filter='${k}';render()">${t}</button>`;
   return `<div class="card noprint"><input id="srch" placeholder="🔍 بحث: رقم، مورد، فاتورة، حاوية، مركب، صنف..." value="${esc(view.q)}" oninput="view.q=this.value;clearTimeout(window._sq);window._sq=setTimeout(()=>{render();const i=$('#srch');i.focus();i.setSelectionRange(i.value.length,i.value.length)},350)">
@@ -515,9 +506,9 @@ function F(label,f,val,type='text',extra=''){
 function curSel(f,val,opts){return `<select data-f="${f}">${opts.map(x=>`<option value="${x}" ${x===val?'selected':''}>${x==='EGP'?'جنيه (EGP)':x==='USD'?'دولار (USD)':x}</option>`).join('')}</select>`}
 function renderDetail(){
   const s=cur();if(!s){view.v='list';return renderList()}
-  const tabs=[['info','📋 البيانات'],['docs','📎 المستندات'],['track','📍 المسار والتتبع'],['items','📦 الأصناف'],['money','💸 التحويلات'],['costs','🧾 المصاريف'],['result','🧮 التكلفة']];
+  const tabs=[['info','📋 البيانات'],['items','📦 الأصناف'],['money','💸 التحويلات'],['costs','🧾 المصاريف'],['track','📍 المرحلة والمدة'],['result','🧮 التكلفة']];
   const c=calc(s);
-  const body={info:tabInfo,docs:tabDocs,track:tabTrack,items:tabItems,money:tabMoney,costs:tabCosts,result:tabResult}[view.tab](s,c);
+  const body={info:tabInfo,track:tabTrack,items:tabItems,money:tabMoney,costs:tabCosts,result:tabResult}[view.tab](s,c);
   return `<div class="card noprint" style="padding:12px 14px"><div class="row"><div class="sp"><b style="font-size:17px">${esc(s.title||'شحنة جديدة')}</b><div class="small muted">${esc(s.ref)}${s.supplier?' · '+esc(s.supplier):''}</div></div>
     <span class="pill ${c.late?'late':'st'+(s.stage||0)}">${STAGE_IC[s.stage||0]} ${STAGES[s.stage||0]}</span></div>
     <div class="prog"><i style="width:${(s.stage||0)/6*100}%"></i></div></div>
@@ -531,8 +522,8 @@ function tabInfo(s,c){
   const ag=DB.agents.find(a=>a.id===s.agentId);
   const fcOpts=[...new Set(['USD','EGP',s.currency||'USD'])];
   return `<div class="card"><h3>📋 بيانات الشحنة</h3><div class="grid g2 fx">
+    ${F('اسم الشركة (المورد)','supplier',s.supplier)}
     ${F('وصف الشحنة','title',s.title,'text','placeholder="مثال: أقمشة من الصين"')}
-    ${F('المورد','supplier',s.supplier)}
     ${F('رقم البروفورما','piNo',s.piNo)}
     ${F('رقم الفاتورة النهائية','invoiceNo',s.invoiceNo)}
     ${F('ميناء الشحن','origin',s.origin)}
@@ -543,11 +534,9 @@ function tabInfo(s,c){
   </div></div>
   <div class="card"><h3>🚢 الشحن</h3><div class="grid g2 fx">
     ${F('اسم المركب','vessel',s.vessel)}
-    ${F('رقم الرحلة (Voyage)','voyage',s.voyage)}
     ${F('الخط الملاحي','shippingLine',s.shippingLine)}
     ${F('رقم البوليصة (B/L)','blNo',s.blNo)}
     ${F('رقم الحاوية / الحاويات','containerNo',s.containerNo)}
-    ${F('رابط تتبع خاص (اختياري)','trackUrl',s.trackUrl,'url','placeholder="https://..."')}
   </div></div>
   <div class="card"><h3>🧑‍✈️ وكيل الشحن وقيمة الشحن</h3><div class="grid g2 fx">
     <label class="f">وكيل الشحن<select data-f="agentId"><option value="">— اختر —</option>${DB.agents.map(a=>`<option value="${a.id}" ${a.id===s.agentId?'selected':''}>${esc(a.name)}${a.company?' – '+esc(a.company):''}</option>`).join('')}</select></label>
@@ -566,309 +555,14 @@ function tabInfo(s,c){
 }
 
 /* ---------- المستندات + القراءة الذكية ---------- */
-function tabDocs(s){
-  const docs=s.docs||[];
-  const noKey=!hasAI()?`<div class="alert a" onclick="go('settings')">🤖<div class="sp"><b>القراءة التلقائية تحتاج مفتاح Gemini المجاني</b><div class="small">أضفه من الإعدادات أولاً</div></div></div>`:'';
-  return noKey+`<div class="hl small" style="margin-bottom:12px">🔒 الملفات لا تُحفظ: البرنامج يقرأ المستند، يأخذ المعلومات، ثم يمسح الملف فوراً. يبقى فقط اسم المستند والبيانات المستخرجة.</div>`
-  +Object.entries(DOCK).map(([k,d])=>{
-    const list=docs.filter(x=>x.kind===k);
-    return `<div class="card"><h3>${d.ic} ${d.t}<span class="sp"></span>
-      <label class="btn s ${hasAI()?'':'o'}">📷 رفع / تصوير<input type="file" multiple accept="application/pdf,image/*,.xlsx,.xls,.csv" style="display:none" onchange="uploadDocs('${k}',this.files);this.value=''"></label></h3>
-      ${k==='bl'?'<div class="small muted">بعد قراءتها: يتعبّى اسم المركب والخط الملاحي والحاوية، ويبدأ التتبع تلقائياً.</div>':''}
-      ${k==='packing'?'<div class="small muted">يقرأ الكراتين والأوزان والحجم (CBM) لكل صنف — مفيد لتوزيع المصاريف حسب الوزن أو الحجم.</div>':''}
-      ${list.map(x=>{
-        const st=busy[x.id]?'<span class="btn v s"><span class="spin"></span> جاري القراءة</span>'
-          :x.extracted?`<button class="btn v s" onclick="previewApply('${x.id}')">${x.appliedAt?'✓ مطبّق — عرض':'مراجعة وتطبيق'}</button>`
-          :memFiles[x.id]?`<button class="btn v s" onclick="extractDoc('${x.id}')">↻ إعادة المحاولة</button>`
-          :'<span class="small" style="color:var(--red)">لم تكتمل القراءة — ارفعه من جديد</span>';
-        return `<div class="doc"><span>${x.extracted?'✅':'📄'}</span>
-        <div class="nm"><b>${esc(x.name)}</b><div class="small muted">${ftime(x.uploadedAt)}${x.extracted?' · '+(x.extracted.items?(x.extracted.items.length+' صنف'):'تمت القراءة'):''}</div></div>
-        ${st}<button class="btn d s" onclick="delDoc('${x.id}')">✕</button></div>`}).join('')}
-    </div>`}).join('');
-}
-async function imageToB64(file){
-  const img=await new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=no;i.src=URL.createObjectURL(file)});
-  const m=2000,sc=Math.min(1,m/Math.max(img.width,img.height));const c=document.createElement('canvas');
-  c.width=Math.round(img.width*sc);c.height=Math.round(img.height*sc);c.getContext('2d').drawImage(img,0,0,c.width,c.height);
-  URL.revokeObjectURL(img.src);
-  return c.toDataURL('image/jpeg',0.85).split(',')[1];
-}
-const fileB64=file=>new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(',')[1]);r.onerror=no;r.readAsDataURL(file)});
-async function fileToBlock(file){
-  const ext=file.name.split('.').pop().toLowerCase();
-  if(file.type==='application/pdf'||ext==='pdf')return {type:'document',source:{type:'base64',media_type:'application/pdf',data:await fileB64(file)}};
-  if(/^image\//.test(file.type)||/^(jpe?g|png|heic|heif|webp)$/.test(ext))return {type:'image',source:{type:'base64',media_type:'image/jpeg',data:await imageToB64(file)}};
-  if(/^(xlsx|xls|csv)$/.test(ext)){
-    await loadScript('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js');
-    const wb=XLSX.read(await file.arrayBuffer(),{type:'array'});
-    return {type:'text',text:'Spreadsheet content (CSV per sheet):\n'+wb.SheetNames.map(n=>'## '+n+'\n'+XLSX.utils.sheet_to_csv(wb.Sheets[n])).join('\n\n').slice(0,150000)};
-  }
-  throw new Error('نوع الملف غير مدعوم: '+file.name);
-}
-async function uploadDocs(kind,files){
-  const s=cur();if(!s||!files.length)return;
-  if(!hasAI()){toast('أضف مفتاح الذكاء الاصطناعي من الإعدادات أولاً — البرنامج لا يحتفظ بالملفات',4000);return}
-  for(const file of files){
-    try{
-      const block=await fileToBlock(file);
-      const d={id:uid(),kind,name:file.name,uploadedAt:Date.now()};
-      memFiles[d.id]=block;
-      s.docs=s.docs||[];s.docs.push(d);DB.save('shipments',s);keepScroll(render);
-      extractDoc(d.id);
-    }catch(e){console.error(e);toast('❌ '+e.message,4000)}
-  }
-}
-function delDoc(id){const s=cur();if(!confirm('حذف سجل المستند؟ (البيانات المطبّقة على الشحنة تبقى)'))return;s.docs=(s.docs||[]).filter(d=>d.id!==id);delete memFiles[id];DB.save('shipments',s);keepScroll(render)}
-
-/* --- الذكاء الاصطناعي: Gemini (مجاني) أو Claude --- */
-function callAI(content,{search=false,json=false,maxTokens=4096}={}){
-  if(S.provider==='claude')return callClaude(content,{tools:search?[{type:'web_search_20250305',name:'web_search',max_uses:6}]:undefined,maxTokens});
-  return callGemini(content,{search,json,maxTokens});
-}
-const GEM_FALLBACK={docs:['gemini-3.5-flash','gemini-2.5-flash','gemini-3.1-flash-lite','gemini-2.5-flash-lite'],
-  search:['gemini-2.5-flash','gemini-2.5-flash-lite'],
-  url:['gemini-3.5-flash','gemini-2.5-flash','gemini-3.1-flash-lite']};
-const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-async function callGemini(content,{search,url,json,maxTokens=4096}={}){
-  if(!S.gKey)throw new Error('لا يوجد مفتاح Gemini — أضفه من الإعدادات');
-  const parts=content.map(b=>b.type==='text'?{text:b.text}:{inline_data:{mime_type:b.source.media_type,data:b.source.data}});
-  const first=search?(S.gModelSearch||'gemini-2.5-flash'):(S.gModel||'gemini-3.5-flash');
-  const models=[...new Set([first,...GEM_FALLBACK[search?'search':url?'url':'docs']])];
-  let lastErr;
-  for(let mi=0;mi<models.length;mi++){
-    const model=models[mi];
-    for(let attempt=0;attempt<2;attempt++){
-      const body={contents:[{role:'user',parts}],generationConfig:{maxOutputTokens:Math.max(maxTokens,8192),temperature:0.1}};
-      if(search)body.tools=[{google_search:{}}];else if(url)body.tools=[{url_context:{}}];else if(json)body.generationConfig.responseMimeType='application/json';
-      let res,data;
-      try{
-        res=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-          {method:'POST',headers:{'content-type':'application/json','x-goog-api-key':S.gKey},body:JSON.stringify(body)});
-        data=await res.json().catch(()=>({}));
-      }catch(e){lastErr=new Error('لا يوجد اتصال بالإنترنت');await sleep(2000);continue}
-      if(res.ok){
-        const cand=data.candidates?.[0];
-        const text=(cand?.content?.parts||[]).map(p=>p.text||'').join('\n');
-        if(!text){lastErr=new Error('لم يرجع Gemini نتيجة ('+(cand?.finishReason||'فارغ')+')');break}
-        const out=new String(text);
-        out.sources=(cand.groundingMetadata?.groundingChunks||[]).map(c=>c.web?.uri).filter(Boolean).slice(0,4);
-        return out;
-      }
-      const msg=data?.error?.message||('HTTP '+res.status);
-      if(res.status===400&&/API key/i.test(msg))throw new Error('مفتاح Gemini غير صحيح — راجعه بالإعدادات');
-      if(res.status===403)throw new Error('المفتاح غير مسموح له — تأكد إنه منسوخ كامل من AI Studio');
-      lastErr=new Error(res.status===429?(search?'بحث Google غير متاح بالخطة المجانية لحسابك':'تجاوزت الحد المجاني المؤقت — جرّب بعد دقيقة'):res.status>=500?'خوادم Google مشغولة حالياً — جرّب بعد قليل':/no longer available|not found/i.test(msg)?'الموديل '+model+' لم يعد متاحاً':msg);lastErr.status=res.status;
-      if(res.status===404||res.status===400||(search&&res.status===429))break;           // الموديل غير متاح → جرّب التالي فوراً
-      if(attempt===0&&res.status>=500){await sleep(2500);continue} // ضغط مؤقت → إعادة مرة
-      break;
-    }
-    if(mi<models.length-1&&!search&&!url)toast('⏳ الموديل مشغول — جاري المحاولة بموديل تاني...',2500);
-  }
-  throw lastErr||new Error('تعذرت القراءة');
-}
-/* --- Claude API --- */
-async function callClaude(content,{tools,maxTokens=4096}={}){
-  if(!S.apiKey)throw new Error('لا يوجد مفتاح API — أضفه من الإعدادات');
-  const messages=[{role:'user',content}];
-  for(let i=0;i<5;i++){
-    const res=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'x-api-key':S.apiKey,'anthropic-version':'2023-06-01','content-type':'application/json','anthropic-dangerous-direct-browser-access':'true'},
-      body:JSON.stringify({model:S.model||'claude-sonnet-5-5',max_tokens:maxTokens,messages,...(tools?{tools}:{})})});
-    const data=await res.json().catch(()=>({}));
-    if(!res.ok)throw new Error(data?.error?.message||('HTTP '+res.status));
-    if(data.stop_reason==='pause_turn'){messages.push({role:'assistant',content:data.content});continue}
-    return (data.content||[]).filter(b=>b.type==='text').map(b=>b.text).join('\n');
-  }
-  throw new Error('لم يكتمل الرد');
-}
-function parseJSON(t){t=String(t).replace(/```json|```/g,'');const a=t.indexOf('{'),b=t.lastIndexOf('}');if(a<0||b<a)throw new Error('لم أستطع قراءة النتيجة');return JSON.parse(t.slice(a,b+1))}
-const PROMPTS={
-  invoiceLike:k=>`You are reading a ${k==='proforma'?'PROFORMA invoice':'COMMERCIAL (final) invoice'} for an import shipment. Reply with ONLY a JSON object, no other text:
-{"supplier":string|null,"invoice_no":string|null,"date":"YYYY-MM-DD"|null,"currency":"ISO 4217 code"|null,"port_of_loading":string|null,"port_of_discharge":string|null,"items":[{"name":string,"unit":string|null,"qty":number,"unit_price":number,"amount":number|null}],"total":number|null}
-Rules: one entry per product line; keep the product name as written (short, but keep model/size/color that distinguish lines); plain numbers without thousand separators; if unit price is missing compute amount/qty; do NOT include freight, discount, deposit or subtotal lines as items.`,
-  packing:`You are reading a PACKING LIST for an import shipment. Reply with ONLY a JSON object:
-{"container_no":string|null,"items":[{"name":string,"unit":string|null,"qty":number|null,"cartons":number|null,"net_weight_kg":number|null,"gross_weight_kg":number|null,"cbm":number|null}],"totals":{"cartons":number|null,"gross_weight_kg":number|null,"cbm":number|null}}
-Rules: one entry per product line, product names as written; weights in kg; plain numbers.`,
-  bl:`You are reading a BILL OF LADING. Reply with ONLY a JSON object:
-{"bl_no":string|null,"shipping_line":string|null,"vessel":string|null,"voyage":string|null,"container_nos":[string],"port_of_loading":string|null,"port_of_discharge":string|null,"shipped_on_board_date":"YYYY-MM-DD"|null,"shipper":string|null,"consignee":string|null}
-Rules: vessel name without the voyage number; container numbers like ABCU1234567.`
-};
-async function extractDoc(docId){
-  const s=DB.shipments.find(x=>(x.docs||[]).some(d=>d.id===docId));if(!s)return;
-  const d=s.docs.find(x=>x.id===docId);const cid=DB.cid;
-  const block=memFiles[docId];if(!block)return toast('الملف لم يعد موجوداً — ارفعه من جديد');
-  busy[docId]=true;safeRender();
-  try{
-    const prompt=d.kind==='packing'?PROMPTS.packing:d.kind==='bl'?PROMPTS.bl:PROMPTS.invoiceLike(d.kind);
-    const out=parseJSON(await callAI([block,{type:'text',text:prompt}],{json:true}));
-    delete memFiles[docId]; // مسح الملف من الذاكرة بعد القراءة
-    if(DB.cid!==cid){busy[docId]=false;return}
-    d.extracted=out;d.extractedAt=Date.now();DB.save('shipments',s);
-    busy[docId]=false;safeRender();
-    if(view.id===s.id)previewApply(docId);else toast('✅ تمت قراءة '+d.name);
-  }catch(e){busy[docId]=false;safeRender();toast('❌ '+e.message,4500)}
-}
-const norm=t=>String(t||'').toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]+/g,'');
-function matchItem(items,name){
-  const n=norm(name);if(!n)return null;
-  return items.find(i=>norm(i.name)===n)||items.find(i=>{const m=norm(i.name);return m.length>3&&n.length>3&&(m.includes(n)||n.includes(m))})||null;
-}
-function previewApply(docId){
-  const s=cur();const d=(s.docs||[]).find(x=>x.id===docId);if(!d?.extracted)return;
-  const x=d.extracted,items=s.items||[];let html='';
-  const kv=(k,v)=>v?`<div class="line"><span>${k}</span><b>${esc(Array.isArray(v)?v.join(', '):v)}</b></div>`:'';
-  if(d.kind==='bl'){
-    html=kv('رقم البوليصة',x.bl_no)+kv('الخط الملاحي',x.shipping_line)+kv('المركب',x.vessel)+kv('الرحلة',x.voyage)+kv('الحاويات',x.container_nos)+kv('ميناء الشحن',x.port_of_loading)+kv('ميناء الوصول',x.port_of_discharge)+kv('تاريخ الشحن على المركب',x.shipped_on_board_date)+kv('الشاحن',x.shipper);
-    html+=`<div class="small muted" style="margin-top:8px">عند التطبيق: تنتقل الشحنة لمرحلة «تم الشحن» إذا كانت قبلها${hasAI()?'، ويبدأ البحث عن موعد الوصول':''}.</div>`;
-  }else{
-    const its=x.items||[];
-    html=kv('المورد',x.supplier)+kv('رقم الفاتورة',x.invoice_no)+kv('التاريخ',x.date)+kv('العملة',x.currency)+kv('الحاوية',x.container_no)+kv('المجموع',x.total!=null?fmt(x.total):'');
-    const sum=its.reduce((a,i)=>a+num(i.qty)*num(i.unit_price),0);
-    html+=`<div class="tw" style="margin-top:8px"><table><thead><tr><th>الصنف</th>${d.kind==='packing'?'<th class="n">كمية</th><th class="n">كراتين</th><th class="n">وزن كغ</th><th class="n">CBM</th>':'<th class="n">الكمية</th><th class="n">السعر</th><th class="n">القيمة</th>'}<th></th></tr></thead><tbody>
-    ${its.map(i=>`<tr><td>${esc(i.name)} <span class="small muted">${esc(i.unit||'')}</span></td>${d.kind==='packing'?`<td class="n">${fmt(i.qty)}</td><td class="n">${fmt(i.cartons)}</td><td class="n">${fmt(i.gross_weight_kg??i.net_weight_kg)}</td><td class="n">${fmt(i.cbm,3)}</td>`:`<td class="n">${fmt(i.qty)}</td><td class="n">${fmt(i.unit_price,4)}</td><td class="n">${fmt(num(i.qty)*num(i.unit_price))}</td>`}
-    <td>${matchItem(items,i.name)?'<span class="tag upd">تحديث</span>':'<span class="tag new">جديد</span>'}</td></tr>`).join('')}</tbody></table></div>`;
-    if(d.kind!=='packing'&&x.total&&Math.abs(sum-x.total)>1)html+=`<div class="alert a" style="margin-top:8px">⚠️<div class="small">مجموع الأصناف (${fmt(sum)}) لا يطابق مجموع الفاتورة (${fmt(x.total)}) — راجع الأصناف بعد التطبيق.</div></div>`;
-    html+=`<div class="small muted" style="margin-top:8px">${d.kind==='proforma'?'تُسجل الكميات كـ«كمية مبدئية» مع الأسعار.':d.kind==='invoice'?'تُسجل الكميات كـ«كمية نهائية» والأسعار النهائية.':'تُسجل الكراتين والأوزان والحجم لكل صنف.'} الأصناف المطابقة تتحدث، والجديدة تنضاف.</div>`;
-  }
-  openModal(`<h3 style="margin-top:0">${DOCK[d.kind].ic} نتيجة قراءة: ${esc(d.name)}</h3>${html}
-    <div class="row" style="margin-top:14px"><button class="btn" onclick="applyExtract('${docId}')">✔ تطبيق على الشحنة</button><button class="btn o" onclick="closeModal()">إلغاء</button></div>`);
-}
-function applyExtract(docId){
-  const s=cur();const d=s.docs.find(x=>x.id===docId);const x=d.extracted;s.items=s.items||[];
-  const setIf=(k,v)=>{if(v&&!s[k])s[k]=v};
-  if(d.kind==='bl'){
-    if(x.bl_no)s.blNo=x.bl_no;if(x.shipping_line)s.shippingLine=x.shipping_line;if(x.vessel)s.vessel=x.vessel;if(x.voyage)s.voyage=x.voyage;
-    if(x.container_nos?.length)s.containerNo=x.container_nos.join(', ');
-    setIf('origin',x.port_of_loading);setIf('destPort',x.port_of_discharge);setIf('supplier',x.shipper);
-    s.stageDates=s.stageDates||{};
-    if(x.shipped_on_board_date&&!s.stageDates[2])s.stageDates[2]=x.shipped_on_board_date;
-    if((s.stage||0)<2){s.stage=2;if(!s.stageDates[2])s.stageDates[2]=today()}
-  }else{
-    (x.items||[]).forEach(e=>{
-      let it=matchItem(s.items,e.name);
-      if(!it){it={id:uid(),name:e.name,unit:e.unit||'',qtyInit:'',qtyFinal:'',price:''};s.items.push(it)}
-      if(e.unit&&!it.unit)it.unit=e.unit;
-      if(d.kind==='proforma'){if(e.qty!=null)it.qtyInit=num(e.qty);if(e.unit_price!=null)it.price=num(e.unit_price)}
-      else if(d.kind==='invoice'){if(e.qty!=null)it.qtyFinal=num(e.qty);if(e.unit_price!=null)it.price=num(e.unit_price)}
-      else{if(e.cartons!=null)it.cartons=num(e.cartons);const w=e.gross_weight_kg??e.net_weight_kg;if(w!=null)it.weight=num(w);if(e.cbm!=null)it.cbm=num(e.cbm);if(e.qty!=null&&!num(it.qtyFinal))it.qtyFinal=num(e.qty)}
-    });
-    setIf('supplier',x.supplier);setIf('origin',x.port_of_loading);setIf('destPort',x.port_of_discharge);setIf('containerNo',x.container_no);
-    if(x.currency&&INV_CURS.includes(x.currency)&&(!s.items.length||d.kind!=='packing'))s.currency=x.currency;
-    if(d.kind==='proforma'){if(x.invoice_no)s.piNo=x.invoice_no;s.stageDates=s.stageDates||{};if(x.date&&!s.stageDates[0])s.stageDates[0]=x.date}
-    if(d.kind==='invoice'&&x.invoice_no)s.invoiceNo=x.invoice_no;
-    if(!s.title&&s.items.length)s.title=s.items.slice(0,2).map(i=>i.name).join(' + ')+(s.items.length>2?' ...':'');
-  }
-  d.appliedAt=Date.now();DB.save('shipments',s);closeModal();
-  if(d.kind==='bl'&&hasAI()&&(s.vessel||s.containerNo)){view.tab='track';render();trackShipment(s.id)}
-  else{view.tab=d.kind==='bl'?'info':'items';render()}
-  toast('✅ تم التطبيق');
-}
 function openModal(html){$('#modalHost').innerHTML=`<div class="modal" onclick="if(event.target===this)closeModal()"><div class="box">${html}</div></div>`}
 function closeModal(){$('#modalHost').innerHTML=''}
-
-/* ---------- التتبع ---------- */
-const TRACK_JSON=`{"vessel_found":boolean,"status":"short status in Arabic","current_location":string|null,"last_port":string|null,"next_port":string|null,"atd_loading":"YYYY-MM-DD"|null,"eta_discharge":"YYYY-MM-DD"|null,"ata_discharge":"YYYY-MM-DD"|null,"arrived":boolean,"confidence":"high"|"medium"|"low","summary_ar":"one or two sentences in Arabic","sources":[string]}`;
-function trackInfo(s){return `Vessel: ${s.vessel||'-'} | Voyage: ${s.voyage||'-'} | Shipping line: ${s.shippingLine||'-'} | Container(s): ${s.containerNo||'-'} | B/L: ${s.blNo||'-'}
-Port of loading: ${s.origin||'-'} | Port of discharge: ${s.destPort||'-'} | Shipped on: ${s.stageDates?.[2]||'-'} | Today: ${today()}`}
-function trackUrls(s){
-  const u=[];const v=encodeURIComponent(s.vessel||'');const c=(s.containerNo||'').split(/[,\s]+/)[0];
-  if(s.vessel){u.push('https://www.vesselfinder.com/vessels?name='+v,'https://www.myshiptracking.com/vessels?name='+v)}
-  if(c)u.push('https://www.track-trace.com/container?number='+encodeURIComponent(c));
-  if(s.trackUrl)u.unshift(s.trackUrl);
-  return u;
-}
-/* تطبيق نتيجة التتبع على الشحنة: موعد الوصول + المراحل + السجل */
-function applyTrack(s,r,src){
-  const prev=(s.trackLog||[]).slice().reverse().find(l=>l.eta);
-  const prevEta=prev?.eta||s.eta||null;
-  const eta=r.ata_discharge||r.eta_discharge||null;
-  const entry={at:Date.now(),eta,status:r.status||'',location:r.current_location||'',lastPort:r.last_port||'',nextPort:r.next_port||'',
-    arrived:!!r.arrived,confidence:r.confidence||'low',summary:r.summary_ar||'',sources:(r.sources||[]).slice(0,4),found:r.vessel_found!==false,prevEta,src,
-    changed:!!(eta&&prevEta&&eta!==prevEta)};
-  s.trackLog=(s.trackLog||[]).concat(entry).slice(-40);s.lastTrackAt=Date.now();
-  if(entry.confidence!=='low'){
-    s.stageDates=s.stageDates||{};
-    if(eta&&s.autoEta!==false)s.eta=eta;
-    if(r.atd_loading&&!s.stageDates[2])s.stageDates[2]=r.atd_loading;
-    if(r.atd_loading&&(s.stage||0)<3&&r.atd_loading<=today()){s.stage=3;if(!s.stageDates[3])s.stageDates[3]=r.atd_loading}
-    if(r.arrived&&(s.stage||0)<4){s.stage=4;s.stageDates[4]=r.ata_discharge||today()}
-  }
-  return entry;
-}
-async function trackShipment(id,silent=false){
-  const s=DB.shipments.find(x=>x.id===id);if(!s)return;
-  if(!s.vessel&&!s.containerNo&&!s.blNo){if(!silent)toast('أدخل اسم المركب أو رقم الحاوية أولاً');return}
-  const cid=DB.cid;busy['trk_'+id]=true;if(!silent)safeRender();
-  try{
-    let r=null,out=null,src='',errs=[];
-    const base=`Find the current status and arrival date of this ocean shipment.\n${trackInfo(s)}\nReply with ONLY a JSON object:\n${TRACK_JSON}\nIf you can't find reliable information, set confidence "low" and leave unknown fields null. Never invent dates.`;
-    // ١) بحث Google
-    if(!(S.provider!=='claude'&&S.searchOffUntil>Date.now())){
-      try{out=await callAI([{type:'text',text:base+'\nUse web search: vessel trackers (VesselFinder, MarineTraffic, MyShipTracking) and the shipping line schedule / container tracking.'}],{search:true,maxTokens:3000});src='search'}
-      catch(e){errs.push(e);if(S.provider!=='claude'&&e.status===429){S.searchOffUntil=Date.now()+12*36e5;saveLocalSettings()}}
-    }
-    // ٢) قراءة صفحات التتبع مباشرة (Gemini فقط)
-    if(!out&&S.provider!=='claude'){
-      const urls=trackUrls(s);
-      if(urls.length){try{out=await callGemini([{type:'text',text:base+'\nRead these tracking pages and use what they show:\n'+urls.join('\n')}],{url:true,maxTokens:3000});src='pages'}catch(e){errs.push(e)}}
-    }
-    if(!out)throw new Error('التتبع التلقائي مش متاح حالياً بالخطة المجانية — استعمل «📷 تحديث من صورة» تحت');
-    r=parseJSON(out);if(out.sources&&!(r.sources||[]).length)r.sources=out.sources;
-    if(DB.cid!==cid){busy['trk_'+id]=false;return}
-    const entry=applyTrack(s,r,src);DB.save('shipments',s);
-    if(entry.changed)toast(`🛰️ ${s.title||s.ref}: تغيّر موعد الوصول إلى ${fdate(entry.eta)}`,4000);
-    else if(!silent)toast(entry.eta?'🛰️ الوصول المتوقع: '+fdate(entry.eta):'🛰️ '+(entry.status||'لم أجد معلومات مؤكدة'),3500);
-  }catch(e){if(!silent)toast('⚠️ '+e.message,6000);console.warn(e)}
-  busy['trk_'+id]=false;safeRender();
-}
-/* تحديث من صورة صفحة التتبع (مجاني ودقيق) */
-async function trackFromImage(files){
-  const s=cur();if(!s||!files.length)return;
-  if(!hasAI())return toast('أضف مفتاح Gemini من الإعدادات أولاً');
-  const cid=DB.cid;busy['trk_'+s.id]=true;keepScroll(render);
-  try{
-    const blocks=[];for(const f of files)blocks.push(await fileToBlock(f));
-    const prompt=`These are screenshots/documents from a vessel or container tracking page (or a message from the freight agent) for this shipment:\n${trackInfo(s)}\nExtract the tracking information. Reply with ONLY a JSON object:\n${TRACK_JSON}\nUse only what is shown. Dates as YYYY-MM-DD (assume the current/next year if the year is not shown). Set confidence "high" if the ETA/ATA is clearly shown.`;
-    const r=parseJSON(await callAI([...blocks,{type:'text',text:prompt}],{json:true}));
-    if(DB.cid!==cid)return;
-    const entry=applyTrack(s,r,'image');DB.save('shipments',s);
-    toast(entry.eta?'📷 الوصول المتوقع: '+fdate(entry.eta)+(entry.changed?' (تغيّر)':''):'📷 '+(entry.status||'تمت القراءة'),4000);
-  }catch(e){toast('❌ '+e.message,5000)}
-  busy['trk_'+s.id]=false;safeRender();
-}
-async function autoTrack(){
-  if(!hasAI()||CFG.autoTrack===false)return;
-  const h=num(CFG.trackHours)||24;const cid=DB.cid;
-  const due=DB.shipments.filter(s=>{const st=s.stage||0;return st>=2&&st<=4&&(s.vessel||s.containerNo||s.blNo)&&(Date.now()-(s.lastTrackAt||0))>h*36e5});
-  for(const s of due){if(DB.cid!==cid)return;await trackShipment(s.id,true);if(S.provider!=='claude')await new Promise(r=>setTimeout(r,8000))}
-}
 
 function tabTrack(s,c){
   const st=s.stage||0,sd=s.stageDates||{},d=c.dur,log=(s.trackLog||[]).slice().reverse(),last=log[0];
   const vq=encodeURIComponent(s.vessel||'');
   const conf={high:'ثقة عالية',medium:'ثقة متوسطة',low:'ثقة منخفضة'};
-  return `<div class="card"><h3>🛰️ تتبع المركب</h3>
-    ${s.vessel||s.containerNo||s.blNo?`<div class="small muted">🚢 ${esc(s.vessel||'—')} ${s.voyage?'· رحلة '+esc(s.voyage):''} ${s.shippingLine?'· '+esc(s.shippingLine):''} ${s.containerNo?'· 📦 '+esc(s.containerNo):''}</div>`:'<div class="small muted">ارفع البوليصة من تبويب المستندات أو اكتب اسم المركب في البيانات.</div>'}
-    ${last?`<div class="hl v" style="margin-top:10px"><div class="row"><b class="sp">${esc(last.status||'—')}</b><span class="tag">${({search:'بحث Google',pages:'صفحات التتبع',image:'من صورة'})[last.src]||''}</span><span class="tag">${conf[last.confidence]||''}</span></div>
-      ${last.location?`<div style="margin-top:4px">📍 ${esc(last.location)}</div>`:''}
-      ${last.lastPort||last.nextPort?`<div class="small">${last.lastPort?'آخر ميناء: '+esc(last.lastPort):''} ${last.nextPort?' · التالي: '+esc(last.nextPort):''}</div>`:''}
-      ${last.eta?`<div style="margin-top:4px">📅 الوصول المتوقع: <b>${fdate(last.eta)}</b></div>`:''}
-      ${last.summary?`<div class="small" style="margin-top:6px">${esc(last.summary)}</div>`:''}
-      <div class="small muted" style="margin-top:4px">آخر فحص: ${ftime(last.at)}</div></div>`:''}
-    <div class="row" style="margin-top:10px">
-      <button class="btn v" ${busy['trk_'+s.id]?'disabled':''} onclick="trackShipment('${s.id}')">${busy['trk_'+s.id]?'<span class="spin"></span> جاري البحث...':'🔍 تتبع الآن'}</button>
-      ${s.vessel?`<a class="btn o s" target="_blank" href="https://www.vesselfinder.com/vessels?name=${vq}">VesselFinder</a><a class="btn o s" target="_blank" href="https://www.marinetraffic.com/en/ais/index/search/all/keyword:${vq}">MarineTraffic</a>`:''}
-      ${s.containerNo?`<a class="btn o s" target="_blank" href="https://www.google.com/search?q=${encodeURIComponent((s.shippingLine||'')+' container tracking '+s.containerNo.split(',')[0].trim())}">تتبع الحاوية</a>`:''}
-      ${s.trackUrl?`<a class="btn o s" target="_blank" href="${esc(s.trackUrl)}">🔗 رابطي</a>`:''}
-    </div>
-    <div class="hl a small" style="margin-top:10px"><div class="row"><span class="sp">📷 <b>تحديث من صورة:</b> افتح VesselFinder أو موقع الخط الملاحي أو رسالة الوكيل، خذ سكرين شوت وارفعه — البرنامج بيقرأ الموعد ويحدّث التواريخ.</span>
-      <label class="btn s">📷 رفع صورة<input type="file" multiple accept="image/*,application/pdf" style="display:none" onchange="trackFromImage(this.files);this.value=''"></label></div></div>
-    <label class="row small" style="margin-top:10px"><input type="checkbox" data-f="autoEta" ${s.autoEta!==false?'checked':''}> حدّث موعد الوصول المتوقع تلقائياً من نتائج التتبع</label>
-    ${log.length>1?`<details style="margin-top:10px"><summary class="small" style="cursor:pointer">📜 سجل الحركة والتغييرات (${log.length})</summary><div style="margin-top:8px">
-      ${log.map(l=>`<div class="log ${l.changed?'chg':''}"><div class="t">${ftime(l.at)}${l.changed?' · <b style="color:#a86f00">تغيّر الموعد: '+fdate(l.prevEta)+' ← '+fdate(l.eta)+'</b>':''}</div>
-      <div class="small">${esc(l.status)}${l.location?' · 📍 '+esc(l.location):''}${l.eta?' · 📅 '+fdate(l.eta):''}</div>
-      ${l.sources?.length?`<div class="small">${l.sources.map((u,i)=>`<a href="${esc(u)}" target="_blank">مصدر ${i+1}</a>`).join(' · ')}</div>`:''}</div>`).join('')}</div></details>`:''}
-  </div>
-  <div class="card"><h3>📍 وين وصلت الشحنة؟</h3><div class="small muted" style="margin-bottom:6px">اضغط على الدائرة لتحديد المرحلة — يتسجل تاريخ اليوم ويمكنك تعديله. عند «وصل المستودع» يتثبت سعر الدولار للشحنة.</div>
+  return `<div class="card"><h3>📍 وين وصلت الشحنة؟</h3><div class="small muted" style="margin-bottom:6px">اضغط على الدائرة لتحديد المرحلة — يتسجل تاريخ اليوم ويمكنك تعديله. عند «وصل المستودع» يتثبت سعر الدولار للشحنة.</div>
   <div class="tl">${STAGES.map((n,i)=>`<div class="stp ${i<=st?'done':''} ${i===st?'cur':''}">
     <div class="dot" onclick="setStage(${i})">${i<=st?'✓':i+1}</div><div class="nm">${STAGE_IC[i]} ${n}</div>
     <input type="date" data-f="stageDates.${i}" value="${esc(sd[i]||'')}"></div>`).join('')}</div>
@@ -893,28 +587,29 @@ function tabTrack(s,c){
 /* ---------- الأصناف ---------- */
 function tabItems(s,c){
   const items=s.items||[],ic=s.currency||'USD';
-  return `<div class="card"><h3>📦 أصناف الفاتورة <span class="sp"></span><button class="btn o s" onclick="view.tab='docs';render()">🤖 من مستند</button><button class="btn s" onclick="addRow('items')">+ صنف</button></h3>
-  <div class="small muted" style="margin-bottom:10px">المبدئية = حسب البروفورما · النهائية = حسب الفاتورة النهائية / المستلم (التكلفة تُحسب عليها).</div>
+  const types=[...new Set(DB.shipments.flatMap(x=>(x.items||[]).map(i=>i.type)).filter(Boolean))];
+  return `<datalist id="typeList">${types.map(t=>`<option value="${esc(t)}">`).join('')}</datalist>
+  <div class="card"><h3>📦 الأصناف <span class="sp"></span><button class="btn s" onclick="addRow('items')">+ صنف</button></h3>
   ${items.length?items.map((it,i)=>{const r=c.rows[i];return `<div class="item" data-list="items" data-lid="${it.id}">
-    <div class="h"><b>${i+1}.</b><input data-f="name" value="${esc(it.name)}" placeholder="اسم الصنف" style="font-weight:700"><button class="btn d s" onclick="delRow('items','${it.id}')">✕</button></div>
-    <div class="grid g4">
-      <label class="f">الوحدة<input data-f="unit" value="${esc(it.unit)}" placeholder="متر/كغ/قطعة"></label>
+    <div class="h"><b class="muted">${i+1}</b><span class="sp"></span>${r.diff?`<span class="diff ${r.diff<0?'neg':'pos'}">${r.diff<0?'نقص':'زيادة'} ${fmt(Math.abs(r.diff))} (${fmt(r.diff/num(it.qtyInit)*100,1)}%)</span>`:''}<button class="btn d s" onclick="delRow('items','${it.id}')">✕</button></div>
+    <div class="grid g2">
+      <label class="f">نوع المنتج<input data-f="type" list="typeList" value="${esc(it.type)}" placeholder="مثال: أقمشة"></label>
+      <label class="f">اسم المنتج<input data-f="name" value="${esc(it.name)}" placeholder="مثال: مايكرو 90 غرام" style="font-weight:700"></label>
+    </div>
+    <div class="grid g4" style="margin-top:8px">
       <label class="f">الكمية المبدئية<input type="number" inputmode="decimal" step="any" data-f="qtyInit" value="${esc(it.qtyInit)}"></label>
-      <label class="f">الكمية النهائية<input type="number" inputmode="decimal" step="any" data-f="qtyFinal" value="${esc(it.qtyFinal)}"></label>
+      <label class="f">الكمية النهائية<input type="number" inputmode="decimal" step="any" data-f="qtyFinal" value="${esc(it.qtyFinal)}" placeholder="${esc(it.qtyInit)}"></label>
+      <label class="f">الوحدة<input data-f="unit" value="${esc(it.unit)}" placeholder="متر/كغ/قطعة"></label>
       <label class="f">السعر (${ic})<input type="number" inputmode="decimal" step="any" data-f="price" value="${esc(it.price)}"></label>
     </div>
-    <details style="margin-top:6px"><summary class="small muted" style="cursor:pointer">كراتين / وزن / حجم ${it.weight||it.cbm||it.cartons?'✓':''}</summary><div class="grid g3" style="margin-top:6px">
-      <label class="f">كراتين<input type="number" inputmode="decimal" step="any" data-f="cartons" value="${esc(it.cartons)}"></label>
-      <label class="f">الوزن (كغ)<input type="number" inputmode="decimal" step="any" data-f="weight" value="${esc(it.weight)}"></label>
-      <label class="f">الحجم (CBM)<input type="number" inputmode="decimal" step="any" data-f="cbm" value="${esc(it.cbm)}"></label></div></details>
-    <div class="row small" style="margin-top:6px"><span class="muted">القيمة: <b>${fmt(r.q*num(it.price))} ${ic}</b></span>
-    ${r.diff?`<span class="diff ${r.diff<0?'neg':'pos'}">${r.diff<0?'نقص':'زيادة'} ${fmt(Math.abs(r.diff))} (${fmt(r.diff/num(it.qtyInit)*100,1)}%)</span>`:''}</div>
-  </div>`}).join(''):'<p class="muted">لا توجد أصناف — ارفع البروفورما من «المستندات» أو أضف يدوياً</p>'}
+    <div class="small muted" style="margin-top:6px">القيمة: <b>${fmt(r.q*num(it.price))} ${ic}</b>${num(it.qtyFinal)?'':' · محسوبة على الكمية المبدئية لحين إدخال النهائية'}</div>
+  </div>`}).join(''):'<p class="muted">لا توجد أصناف — اضغط «+ صنف»</p>'}
+  ${items.length?`<button class="btn o" style="width:100%" onclick="addRow('items',{type:'${esc((items[items.length-1].type||'').replace(/'/g,''))}'})">+ صنف آخر${items[items.length-1].type?' من نفس النوع':''}</button>`:''}
   </div>
   ${items.length?`<div class="card"><div class="line"><span>القيمة المبدئية</span><b>${fmt(c.goodsInitInv)} ${ic}</b></div>
   <div class="line"><span>القيمة النهائية</span><b>${fmt(c.goodsInv)} ${ic}</b></div>
   <div class="line"><span>الفرق</span><b style="color:${c.goodsInv-c.goodsInitInv<0?'var(--red)':'var(--green)'}">${fmt(c.goodsInv-c.goodsInitInv)} ${ic}</b></div>
-  <div class="line"><span>إجمالي الكمية</span><b>${fmt(c.totalQty)}</b></div></div>`:''}`;
+  <div class="line"><span>عدد الأصناف</span><b>${items.length}</b></div></div>`:''}`;
 }
 
 /* ---------- التحويلات ---------- */
@@ -988,8 +683,8 @@ function tabResult(s,c){
     :`<div class="small">الشحنة لم تصل بعد — تُحسب بالسعر المعتمد الحالي <b>${R?fmt(R,2):'(غير محدد)'}</b>، ويتثبت تلقائياً عند «وصل المستودع».</div>`}
   </div>
   <div class="card noprint"><div class="small muted" style="margin-bottom:6px">توزيع المصاريف على الأصناف:</div>
-    <div class="seg">${segB('value','حسب القيمة')}${segB('qty','حسب الكمية')}${segB('weight','حسب الوزن')}${segB('cbm','حسب الحجم')}</div>
-    ${c.fallback?'<div class="small" style="color:var(--red);margin-top:6px">⚠️ لا توجد أوزان/أحجام للأصناف — تم التوزيع حسب القيمة. ارفع الباكينج ليست لتعبئتها.</div>':''}</div>
+    <div class="seg">${segB('value','حسب القيمة')}${segB('qty','حسب الكمية')}</div>
+    </div>
   <div class="grid g3" style="margin-bottom:12px">
     <div class="kpi b"><div class="l">قيمة البضاعة</div><div class="v">${usd(c.goodsUSD,0)}</div><div class="s">${c.rate?egp(c.goodsUSD*c.rate,0):''}</div></div>
     <div class="kpi a"><div class="l">إجمالي المصاريف</div><div class="v">${usd(c.overhead,0)}</div><div class="s">${c.rate?egp(c.overhead*c.rate,0):''}</div></div>
@@ -1004,7 +699,7 @@ function tabResult(s,c){
   </div>
   <div class="card"><h3>🏷️ سعر التكلفة لكل صنف</h3>
   ${c.rows.length?`<div class="tw"><table><thead><tr><th>الصنف</th><th class="n">الكمية</th><th class="n">سعر الشراء $</th><th class="n">نصيبه من المصاريف $</th><th class="n">تكلفة الوحدة $</th><th class="n">تكلفة الوحدة ${EGP}</th><th class="n">الإجمالي $</th></tr></thead><tbody>
-  ${c.rows.map(r=>`<tr><td><b>${esc(r.it.name||'—')}</b></td>
+  ${c.rows.map(r=>`<tr><td><b>${esc(r.it.name||'—')}</b>${r.it.type?`<div class="small muted">${esc(r.it.type)}</div>`:''}</td>
     <td class="n">${fmt(r.q)} ${esc(r.it.unit||'')}</td><td class="n">${fmt(r.priceUSD,4)}</td><td class="n">${fmt(r.alloc)}</td>
     <td class="n" style="font-weight:800;color:var(--teal);font-size:16px">${fmt(r.unitUSD,4)}</td>
     <td class="n" style="font-weight:800;color:var(--navy);font-size:16px">${c.rate?fmt(r.unitEGP,2):'—'}</td><td class="n">${fmt(r.totalUSD)}</td></tr>`).join('')}
@@ -1026,7 +721,7 @@ function nextRef(){const y=today().slice(0,4);const n=DB.shipments.filter(s=>(s.
 function newShipment(){
   const s={id:uid(),ref:nextRef(),title:'',currency:'USD',fxToUsd:'',freightCur:'USD',stage:0,stageDates:{0:today()},
     items:[],transfers:[],costs:[],docs:[],trackLog:[],allocMethod:'value',autoEta:true,createdAt:Date.now()};
-  DB.save('shipments',s);openShip(s.id,'docs');
+  DB.save('shipments',s);openShip(s.id,'info');
 }
 function setStage(i){
   const s=cur();s.stage=i;s.stageDates=s.stageDates||{};if(!s.stageDates[i])s.stageDates[i]=today();
@@ -1037,7 +732,7 @@ function setStage(i){
 function setAlloc(m){const s=cur();s.allocMethod=m;DB.save('shipments',s);keepScroll(render)}
 function addRow(list,init={}){
   const s=cur();s[list]=s[list]||[];
-  const base={items:{name:'',unit:'',qtyInit:'',qtyFinal:'',price:''},
+  const base={items:{type:'',name:'',unit:'',qtyInit:'',qtyFinal:'',price:''},
     transfers:{date:today(),to:'supplier',amount:'',currency:s.currency||'USD',feePct:'',feeFixed:'',feeCur:'EGP',note:''},
     costs:{type:'أخرى',amount:'',cur:'EGP',note:''}}[list];
   s[list].push({id:uid(),...base,...init});DB.save('shipments',s);keepScroll(render);
@@ -1126,22 +821,6 @@ function renderSettings(){
     <div class="small muted" style="margin-top:8px">يُطبق على الشحنات التي لم تصل (${pend} شحنة حالياً). الشحنات الواصلة تبقى على السعر المثبت وقت وصولها.</div>
     ${hist.length?`<details style="margin-top:8px"><summary class="small" style="cursor:pointer">سجل الأسعار</summary><table style="margin-top:6px">${hist.map(h=>`<tr><td>${fdate(h.date)}</td><td class="n"><b>${fmt(h.rate,2)}</b></td></tr>`).join('')}</table></details>`:''}
   </div>
-  <div class="card"><h3>🛰️ التتبع التلقائي — ${esc(compName())}</h3>
-    <label class="row small"><input type="checkbox" id="setAuto" ${CFG.autoTrack!==false?'checked':''}> تتبع الشحنات في البحر تلقائياً عند فتح البرنامج</label>
-    <label class="row small" style="margin-top:6px">كل <input id="setHrs" type="number" value="${esc(CFG.trackHours||24)}" style="max-width:70px"> ساعة</label>
-    <button class="btn" style="margin-top:10px" onclick="saveTrackCfg()">حفظ</button></div>
-  <div class="card"><h3>🤖 الذكاء الاصطناعي (قراءة المستندات والتتبع)</h3>
-    <div class="seg" style="margin-bottom:10px"><button class="${S.provider!=='claude'?'on':''}" onclick="S.provider='gemini';saveLocalSettings();render()">Google Gemini — مجاني</button><button class="${S.provider==='claude'?'on':''}" onclick="S.provider='claude';saveLocalSettings();render()">Claude — مدفوع</button></div>
-    ${S.provider!=='claude'?`
-    <label class="f">مفتاح Gemini<input id="setGKey" type="password" autocomplete="off" value="${esc(S.gKey||'')}" placeholder="AIza..." style="direction:ltr"></label>
-    <div class="grid g2" style="margin-top:8px">
-      <label class="f">موديل قراءة المستندات<input id="setGModel" value="${esc(S.gModel)}" style="direction:ltr"></label>
-      <label class="f">موديل التتبع (بحث Google)<input id="setGModelS" value="${esc(S.gModelSearch)}" style="direction:ltr"></label></div>
-    <div class="small muted" style="margin-top:8px">⚠️ بالخطة المجانية، Google قد تستخدم المحتوى المُرسل لتحسين منتجاتها — يعني صور الفواتير اللي بتقرأها.</div>`
-    :`<label class="f">مفتاح Claude API<input id="setKey" type="password" autocomplete="off" value="${esc(S.apiKey||'')}" placeholder="sk-ant-..." style="direction:ltr"></label>
-    <label class="f" style="margin-top:8px">الموديل<input id="setModel" value="${esc(S.model||'claude-sonnet-5-5')}" style="direction:ltr"></label>`}
-    <div class="small muted" style="margin-top:8px">${DB.user?'المفتاح بيتزامن مع حسابك — بتدخله مرة وبيوصل لكل أجهزتك، ويخدم الشركتين.':'المفتاح يُحفظ على هذا الجهاز، ويخدم الشركتين.'}</div>
-    <button class="btn" style="margin-top:10px" onclick="saveAI()">حفظ</button> ${hasAI()?'<button class="btn o" onclick="testAI()">اختبار المفتاح</button>':''}</div>
   <div class="card"><h3>☁️ Firebase (مزامنة بين الأجهزة)</h3>
     <p class="small muted">الحالة: <b>${DB.mode==='cloud'?'متصل'+(DB.user?' — '+esc(DB.user.email):''):'تخزين محلي على هذا الجهاز فقط'}</b></p>
 ${FIREBASE_CONFIG?`<div class="hl small">✅ كود Firebase مدمج بالبرنامج — كل الأجهزة بتتصل تلقائياً، بس سجّل دخول.</div><div class="row" style="margin-top:10px">`:`    <textarea id="fbCfg" style="min-height:130px;direction:ltr;text-align:left;font-family:monospace;font-size:12px" placeholder='const firebaseConfig = { apiKey: "...", authDomain: "...", projectId: "...", ... };'>${S.fbConfig?esc(JSON.stringify(S.fbConfig,null,2)):''}</textarea>
@@ -1184,13 +863,6 @@ function saveRate(){
   CFG.usdRate=r;CFG.rateDate=today();CFG.rateHistory=(CFG.rateHistory||[]).concat({date:today(),rate:r}).slice(-60);
   saveCfg();render();toast('✅ اعتُمد سعر الدولار '+fmt(r,2)+' لـ'+compName());
 }
-function saveTrackCfg(){CFG.autoTrack=$('#setAuto').checked;CFG.trackHours=num($('#setHrs').value)||24;saveCfg();toast('تم الحفظ')}
-function saveAI(){
-  if(S.provider==='claude'){S.apiKey=$('#setKey').value.trim();S.model=$('#setModel').value.trim()||'claude-sonnet-5-5'}
-  else{S.searchOffUntil=0;S.gKey=$('#setGKey').value.trim();S.gModel=$('#setGModel').value.trim()||'gemini-3.5-flash';S.gModelSearch=$('#setGModelS').value.trim()||'gemini-2.5-flash'}
-  saveLocalSettings();pushUserPrefs();render();toast('تم الحفظ');
-}
-async function testAI(){toast('جاري الاختبار...');try{const t=await callAI([{type:'text',text:'Reply with just: OK'}],{maxTokens:20});toast('✅ المفتاح يعمل: '+t.trim())}catch(e){toast('❌ '+e.message,5000)}}
 function saveFb(){
   const t=$('#fbCfg').value;const m=t.match(/\{[\s\S]*\}/);if(!m)return toast('لم أجد إعدادات صحيحة');
   try{const cfg=(new Function('return '+m[0]))();if(!cfg.projectId||!cfg.apiKey)throw 0;S.fbConfig=cfg;saveLocalSettings();location.reload()}
@@ -1242,13 +914,13 @@ function addSample(){
   DB.save('shipments',{id:uid(),ref:'SH-DEMO-001',title:'أقمشة وألياف من الصين (تجريبي)',supplier:'Shaoxing Textile Co.',origin:'Ningbo',destPort:'Port Said',invoiceNo:'INV-8841',piNo:'PI-2210',
     currency:'USD',freightCur:'USD',freightAmount:2400,vessel:'MSC AURORA',voyage:'FE542W',shippingLine:'MSC',blNo:'MEDU88123',containerNo:'MSCU1234567',agentId:a.id,
     stage:6,stageDates:{0:d(-62),1:d(-45),2:d(-41),3:d(-40),4:d(-12),5:d(-8),6:d(-3)},eta:d(-7),lockedRate:48.5,lockedAt:d(-3),allocMethod:'value',autoEta:true,createdAt:Date.now()-1,
-    items:[{id:uid(),name:'قماش مايكرو',unit:'متر',qtyInit:20000,qtyFinal:19650,price:0.85,weight:3900,cbm:22},{id:uid(),name:'ألياف حشو',unit:'كغ',qtyInit:5000,qtyFinal:5000,price:1.4,weight:5100,cbm:30},{id:uid(),name:'أكياس تغليف',unit:'قطعة',qtyInit:30000,qtyFinal:31000,price:0.05,weight:600,cbm:4}],
+    items:[{id:uid(),type:'أقمشة',name:'قماش مايكرو',unit:'متر',qtyInit:20000,qtyFinal:19650,price:0.85,weight:3900,cbm:22},{id:uid(),type:'ألياف',name:'ألياف حشو',unit:'كغ',qtyInit:5000,qtyFinal:5000,price:1.4,weight:5100,cbm:30},{id:uid(),type:'تغليف',name:'أكياس تغليف',unit:'قطعة',qtyInit:30000,qtyFinal:31000,price:0.05,weight:600,cbm:4}],
     transfers:[{id:uid(),date:d(-60),to:'supplier',amount:7500,currency:'USD',feePct:0.25,feeFixed:350,feeCur:'EGP',note:'دفعة مقدمة 30%'},{id:uid(),date:d(-20),to:'supplier',amount:17752.5,currency:'USD',feePct:0.25,feeFixed:420,feeCur:'EGP',note:'الرصيد'},{id:uid(),date:d(-10),to:'agent',amount:2400,currency:'USD',feePct:0,feeFixed:150,feeCur:'EGP',note:'الشحن'}],
     costs:[{id:uid(),type:'رسوم جمركية',amount:68000,cur:'EGP',note:''},{id:uid(),type:'أجور التخليص',amount:9500,cur:'EGP',note:''},{id:uid(),type:'أجور البنك',amount:1800,cur:'EGP',note:'فتح ملف'},{id:uid(),type:'أرضيات وتخزين',amount:3200,cur:'EGP',note:''},{id:uid(),type:'نقل داخلي',amount:6000,cur:'EGP',note:''}],
     docs:[],trackLog:[]});
   DB.save('shipments',{id:uid(),ref:'SH-DEMO-002',title:'ماكينات خياطة صناعية (تجريبي)',supplier:'Jack Sewing',origin:'Shanghai',destPort:'Alexandria',currency:'USD',freightCur:'USD',freightAmount:900,agentId:a.id,
     vessel:'COSCO SHIPPING ARIES',shippingLine:'COSCO',stage:3,stageDates:{0:d(-30),1:d(-18),2:d(-14),3:d(-13)},eta:d(5),allocMethod:'value',autoEta:true,createdAt:Date.now(),
-    items:[{id:uid(),name:'ماكينة درزة',unit:'قطعة',qtyInit:10,qtyFinal:'',price:620}],
+    items:[{id:uid(),type:'ماكينات',name:'ماكينة درزة',unit:'قطعة',qtyInit:10,qtyFinal:'',price:620}],
     transfers:[{id:uid(),date:d(-29),to:'supplier',amount:3100,currency:'USD',feePct:0.3,feeFixed:200,feeCur:'EGP',note:'50% مقدم'}],costs:[],docs:[],trackLog:[]});
   render();toast('أضيفت شحنتان تجريبيتان');
 }
