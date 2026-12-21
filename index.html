@@ -181,7 +181,7 @@ const EGP='ج.م';
 /* كود Firebase يُقرأ من ملف firebase-config.js المنفصل — فتحديث index.html لا يمسحه */
 const FIREBASE_CONFIG = (window.FIREBASE_CONFIG&&window.FIREBASE_CONFIG.projectId&&!/الصق/.test(window.FIREBASE_CONFIG.projectId))?window.FIREBASE_CONFIG:null;
 const DEVICE=JSON.parse(localStorage.getItem('shp_settings')||'{}');
-const S={fbConfig:DEVICE.fbConfig,provider:DEVICE.provider||'gemini',gKey:DEVICE.gKey,gModel:DEVICE.gModel||'gemini-3.5-flash',gModelSearch:DEVICE.gModelSearch||'gemini-2.5-flash',
+const S={searchOffUntil:DEVICE.searchOffUntil||0,fbConfig:DEVICE.fbConfig,provider:DEVICE.provider||'gemini',gKey:DEVICE.gKey,gModel:DEVICE.gModel||'gemini-3.5-flash',gModelSearch:DEVICE.gModelSearch||'gemini-2.5-flash',
   apiKey:DEVICE.apiKey,model:DEVICE.model||'claude-sonnet-5-5'}; // إعدادات هذا الجهاز فقط
 const hasAI=()=>S.provider==='claude'?!!S.apiKey:!!S.gKey;
 const CFG_DEFAULT={autoTrack:true,trackHours:24,rateHistory:[]};
@@ -332,7 +332,7 @@ async function syncUserPrefs(u){
   }catch(e){console.warn(e)}
 }
 function pushUserPrefs(){if(DB.mode!=='cloud'||!DB.user)return;const o={};PREF_KEYS.forEach(k=>{if(S[k])o[k]=S[k]});DB.fs.collection('users').doc(DB.user.uid).set(o,{merge:true})}
-function saveLocalSettings(){const {fbConfig,provider,gKey,gModel,gModelSearch,apiKey,model}=S;localStorage.setItem('shp_settings',JSON.stringify({fbConfig,provider,gKey,gModel,gModelSearch,apiKey,model}))}
+function saveLocalSettings(){const {fbConfig,provider,gKey,gModel,gModelSearch,apiKey,model,searchOffUntil}=S;localStorage.setItem('shp_settings',JSON.stringify({fbConfig,provider,gKey,gModel,gModelSearch,apiKey,model,searchOffUntil}))}
 function saveCfg(){
   if(DB.mode==='cloud'&&DB.user)DB.ref('config').doc('main').set(JSON.parse(JSON.stringify(CFG)),{merge:true});
   else localStorage.setItem('shp_cfg_'+DB.cid,JSON.stringify(CFG));
@@ -626,19 +626,20 @@ function callAI(content,{search=false,json=false,maxTokens=4096}={}){
   return callGemini(content,{search,json,maxTokens});
 }
 const GEM_FALLBACK={docs:['gemini-3.5-flash','gemini-2.5-flash','gemini-3.1-flash-lite','gemini-2.5-flash-lite'],
-  search:['gemini-2.5-flash','gemini-2.5-flash-lite','gemini-2.0-flash']};
+  search:['gemini-2.5-flash','gemini-2.5-flash-lite'],
+  url:['gemini-3.5-flash','gemini-2.5-flash','gemini-3.1-flash-lite']};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-async function callGemini(content,{search,json,maxTokens}){
+async function callGemini(content,{search,url,json,maxTokens=4096}={}){
   if(!S.gKey)throw new Error('لا يوجد مفتاح Gemini — أضفه من الإعدادات');
   const parts=content.map(b=>b.type==='text'?{text:b.text}:{inline_data:{mime_type:b.source.media_type,data:b.source.data}});
   const first=search?(S.gModelSearch||'gemini-2.5-flash'):(S.gModel||'gemini-3.5-flash');
-  const models=[...new Set([first,...GEM_FALLBACK[search?'search':'docs']])];
+  const models=[...new Set([first,...GEM_FALLBACK[search?'search':url?'url':'docs']])];
   let lastErr;
   for(let mi=0;mi<models.length;mi++){
     const model=models[mi];
     for(let attempt=0;attempt<2;attempt++){
       const body={contents:[{role:'user',parts}],generationConfig:{maxOutputTokens:Math.max(maxTokens,8192),temperature:0.1}};
-      if(search)body.tools=[{google_search:{}}];else if(json)body.generationConfig.responseMimeType='application/json';
+      if(search)body.tools=[{google_search:{}}];else if(url)body.tools=[{url_context:{}}];else if(json)body.generationConfig.responseMimeType='application/json';
       let res,data;
       try{
         res=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
@@ -656,12 +657,12 @@ async function callGemini(content,{search,json,maxTokens}){
       const msg=data?.error?.message||('HTTP '+res.status);
       if(res.status===400&&/API key/i.test(msg))throw new Error('مفتاح Gemini غير صحيح — راجعه بالإعدادات');
       if(res.status===403)throw new Error('المفتاح غير مسموح له — تأكد إنه منسوخ كامل من AI Studio');
-      lastErr=new Error(res.status===429?'تجاوزت الحد المجاني المؤقت — جرّب بعد دقيقة':res.status>=500?'خوادم Google مشغولة حالياً — جرّب بعد قليل':msg);
-      if(res.status===404||res.status===400)break;           // الموديل غير متاح → جرّب التالي فوراً
+      lastErr=new Error(res.status===429?(search?'بحث Google غير متاح بالخطة المجانية لحسابك':'تجاوزت الحد المجاني المؤقت — جرّب بعد دقيقة'):res.status>=500?'خوادم Google مشغولة حالياً — جرّب بعد قليل':/no longer available|not found/i.test(msg)?'الموديل '+model+' لم يعد متاحاً':msg);lastErr.status=res.status;
+      if(res.status===404||res.status===400||(search&&res.status===429))break;           // الموديل غير متاح → جرّب التالي فوراً
       if(attempt===0&&res.status>=500){await sleep(2500);continue} // ضغط مؤقت → إعادة مرة
       break;
     }
-    if(mi<models.length-1)toast('⏳ الموديل مشغول — جاري المحاولة بموديل تاني...',2500);
+    if(mi<models.length-1&&!search&&!url)toast('⏳ الموديل مشغول — جاري المحاولة بموديل تاني...',2500);
   }
   throw lastErr||new Error('تعذرت القراءة');
 }
@@ -765,33 +766,74 @@ function openModal(html){$('#modalHost').innerHTML=`<div class="modal" onclick="
 function closeModal(){$('#modalHost').innerHTML=''}
 
 /* ---------- التتبع ---------- */
+const TRACK_JSON=`{"vessel_found":boolean,"status":"short status in Arabic","current_location":string|null,"last_port":string|null,"next_port":string|null,"atd_loading":"YYYY-MM-DD"|null,"eta_discharge":"YYYY-MM-DD"|null,"ata_discharge":"YYYY-MM-DD"|null,"arrived":boolean,"confidence":"high"|"medium"|"low","summary_ar":"one or two sentences in Arabic","sources":[string]}`;
+function trackInfo(s){return `Vessel: ${s.vessel||'-'} | Voyage: ${s.voyage||'-'} | Shipping line: ${s.shippingLine||'-'} | Container(s): ${s.containerNo||'-'} | B/L: ${s.blNo||'-'}
+Port of loading: ${s.origin||'-'} | Port of discharge: ${s.destPort||'-'} | Shipped on: ${s.stageDates?.[2]||'-'} | Today: ${today()}`}
+function trackUrls(s){
+  const u=[];const v=encodeURIComponent(s.vessel||'');const c=(s.containerNo||'').split(/[,\s]+/)[0];
+  if(s.vessel){u.push('https://www.vesselfinder.com/vessels?name='+v,'https://www.myshiptracking.com/vessels?name='+v)}
+  if(c)u.push('https://www.track-trace.com/container?number='+encodeURIComponent(c));
+  if(s.trackUrl)u.unshift(s.trackUrl);
+  return u;
+}
+/* تطبيق نتيجة التتبع على الشحنة: موعد الوصول + المراحل + السجل */
+function applyTrack(s,r,src){
+  const prev=(s.trackLog||[]).slice().reverse().find(l=>l.eta);
+  const prevEta=prev?.eta||s.eta||null;
+  const eta=r.ata_discharge||r.eta_discharge||null;
+  const entry={at:Date.now(),eta,status:r.status||'',location:r.current_location||'',lastPort:r.last_port||'',nextPort:r.next_port||'',
+    arrived:!!r.arrived,confidence:r.confidence||'low',summary:r.summary_ar||'',sources:(r.sources||[]).slice(0,4),found:r.vessel_found!==false,prevEta,src,
+    changed:!!(eta&&prevEta&&eta!==prevEta)};
+  s.trackLog=(s.trackLog||[]).concat(entry).slice(-40);s.lastTrackAt=Date.now();
+  if(entry.confidence!=='low'){
+    s.stageDates=s.stageDates||{};
+    if(eta&&s.autoEta!==false)s.eta=eta;
+    if(r.atd_loading&&!s.stageDates[2])s.stageDates[2]=r.atd_loading;
+    if(r.atd_loading&&(s.stage||0)<3&&r.atd_loading<=today()){s.stage=3;if(!s.stageDates[3])s.stageDates[3]=r.atd_loading}
+    if(r.arrived&&(s.stage||0)<4){s.stage=4;s.stageDates[4]=r.ata_discharge||today()}
+  }
+  return entry;
+}
 async function trackShipment(id,silent=false){
   const s=DB.shipments.find(x=>x.id===id);if(!s)return;
   if(!s.vessel&&!s.containerNo&&!s.blNo){if(!silent)toast('أدخل اسم المركب أو رقم الحاوية أولاً');return}
   const cid=DB.cid;busy['trk_'+id]=true;if(!silent)safeRender();
   try{
-    const prompt=`Find the current status and arrival date of this ocean shipment using web search.
-Vessel: ${s.vessel||'-'} | Voyage: ${s.voyage||'-'} | Shipping line: ${s.shippingLine||'-'} | Container(s): ${s.containerNo||'-'} | B/L: ${s.blNo||'-'}
-Port of loading: ${s.origin||'-'} | Port of discharge: ${s.destPort||'-'} | Shipped on: ${s.stageDates?.[2]||'-'} | Today: ${today()}
-Search vessel trackers (VesselFinder, MarineTraffic, MyShipTracking) for the vessel's current position/destination/ETA, and the shipping line's schedule or container tracking for this voyage.
-Reply with ONLY a JSON object:
-{"vessel_found":boolean,"status":"short status in Arabic","current_location":string|null,"last_port":string|null,"next_port":string|null,"eta_discharge":"YYYY-MM-DD"|null,"arrived":boolean,"confidence":"high"|"medium"|"low","summary_ar":"one or two sentences in Arabic","sources":[string]}
-If you can't find reliable information, set confidence "low" and leave unknown fields null. Never invent dates.`;
-    const aiOut=await callAI([{type:'text',text:prompt}],{search:true,maxTokens:3000});const r=parseJSON(aiOut);if(aiOut.sources&&!(r.sources||[]).length)r.sources=aiOut.sources;
+    let r=null,out=null,src='',errs=[];
+    const base=`Find the current status and arrival date of this ocean shipment.\n${trackInfo(s)}\nReply with ONLY a JSON object:\n${TRACK_JSON}\nIf you can't find reliable information, set confidence "low" and leave unknown fields null. Never invent dates.`;
+    // ١) بحث Google
+    if(!(S.provider!=='claude'&&S.searchOffUntil>Date.now())){
+      try{out=await callAI([{type:'text',text:base+'\nUse web search: vessel trackers (VesselFinder, MarineTraffic, MyShipTracking) and the shipping line schedule / container tracking.'}],{search:true,maxTokens:3000});src='search'}
+      catch(e){errs.push(e);if(S.provider!=='claude'&&e.status===429){S.searchOffUntil=Date.now()+12*36e5;saveLocalSettings()}}
+    }
+    // ٢) قراءة صفحات التتبع مباشرة (Gemini فقط)
+    if(!out&&S.provider!=='claude'){
+      const urls=trackUrls(s);
+      if(urls.length){try{out=await callGemini([{type:'text',text:base+'\nRead these tracking pages and use what they show:\n'+urls.join('\n')}],{url:true,maxTokens:3000});src='pages'}catch(e){errs.push(e)}}
+    }
+    if(!out)throw new Error('التتبع التلقائي مش متاح حالياً بالخطة المجانية — استعمل «📷 تحديث من صورة» تحت');
+    r=parseJSON(out);if(out.sources&&!(r.sources||[]).length)r.sources=out.sources;
     if(DB.cid!==cid){busy['trk_'+id]=false;return}
-    const prev=(s.trackLog||[]).slice().reverse().find(l=>l.eta);
-    const prevEta=prev?.eta||s.eta||null;
-    const entry={at:Date.now(),eta:r.eta_discharge||null,status:r.status||'',location:r.current_location||'',lastPort:r.last_port||'',nextPort:r.next_port||'',
-      arrived:!!r.arrived,confidence:r.confidence||'low',summary:r.summary_ar||'',sources:(r.sources||[]).slice(0,4),found:r.vessel_found!==false,prevEta,
-      changed:!!(r.eta_discharge&&prevEta&&r.eta_discharge!==prevEta)};
-    s.trackLog=(s.trackLog||[]).concat(entry).slice(-40);s.lastTrackAt=Date.now();
-    if(entry.eta&&s.autoEta!==false&&entry.confidence!=='low')s.eta=entry.eta;
-    if(entry.arrived&&entry.confidence==='high'&&(s.stage||0)<4){s.stage=4;s.stageDates=s.stageDates||{};if(!s.stageDates[4])s.stageDates[4]=today()}
-    DB.save('shipments',s);
+    const entry=applyTrack(s,r,src);DB.save('shipments',s);
     if(entry.changed)toast(`🛰️ ${s.title||s.ref}: تغيّر موعد الوصول إلى ${fdate(entry.eta)}`,4000);
-    else if(!silent)toast(entry.eta?'🛰️ الوصول المتوقع: '+fdate(entry.eta):'🛰️ '+(entry.status||'تم التحديث'));
-  }catch(e){if(!silent)toast('❌ '+e.message,4500);console.warn(e)}
+    else if(!silent)toast(entry.eta?'🛰️ الوصول المتوقع: '+fdate(entry.eta):'🛰️ '+(entry.status||'لم أجد معلومات مؤكدة'),3500);
+  }catch(e){if(!silent)toast('⚠️ '+e.message,6000);console.warn(e)}
   busy['trk_'+id]=false;safeRender();
+}
+/* تحديث من صورة صفحة التتبع (مجاني ودقيق) */
+async function trackFromImage(files){
+  const s=cur();if(!s||!files.length)return;
+  if(!hasAI())return toast('أضف مفتاح Gemini من الإعدادات أولاً');
+  const cid=DB.cid;busy['trk_'+s.id]=true;keepScroll(render);
+  try{
+    const blocks=[];for(const f of files)blocks.push(await fileToBlock(f));
+    const prompt=`These are screenshots/documents from a vessel or container tracking page (or a message from the freight agent) for this shipment:\n${trackInfo(s)}\nExtract the tracking information. Reply with ONLY a JSON object:\n${TRACK_JSON}\nUse only what is shown. Dates as YYYY-MM-DD (assume the current/next year if the year is not shown). Set confidence "high" if the ETA/ATA is clearly shown.`;
+    const r=parseJSON(await callAI([...blocks,{type:'text',text:prompt}],{json:true}));
+    if(DB.cid!==cid)return;
+    const entry=applyTrack(s,r,'image');DB.save('shipments',s);
+    toast(entry.eta?'📷 الوصول المتوقع: '+fdate(entry.eta)+(entry.changed?' (تغيّر)':''):'📷 '+(entry.status||'تمت القراءة'),4000);
+  }catch(e){toast('❌ '+e.message,5000)}
+  busy['trk_'+s.id]=false;safeRender();
 }
 async function autoTrack(){
   if(!hasAI()||CFG.autoTrack===false)return;
@@ -806,7 +848,7 @@ function tabTrack(s,c){
   const conf={high:'ثقة عالية',medium:'ثقة متوسطة',low:'ثقة منخفضة'};
   return `<div class="card"><h3>🛰️ تتبع المركب</h3>
     ${s.vessel||s.containerNo||s.blNo?`<div class="small muted">🚢 ${esc(s.vessel||'—')} ${s.voyage?'· رحلة '+esc(s.voyage):''} ${s.shippingLine?'· '+esc(s.shippingLine):''} ${s.containerNo?'· 📦 '+esc(s.containerNo):''}</div>`:'<div class="small muted">ارفع البوليصة من تبويب المستندات أو اكتب اسم المركب في البيانات.</div>'}
-    ${last?`<div class="hl v" style="margin-top:10px"><div class="row"><b class="sp">${esc(last.status||'—')}</b><span class="tag">${conf[last.confidence]||''}</span></div>
+    ${last?`<div class="hl v" style="margin-top:10px"><div class="row"><b class="sp">${esc(last.status||'—')}</b><span class="tag">${({search:'بحث Google',pages:'صفحات التتبع',image:'من صورة'})[last.src]||''}</span><span class="tag">${conf[last.confidence]||''}</span></div>
       ${last.location?`<div style="margin-top:4px">📍 ${esc(last.location)}</div>`:''}
       ${last.lastPort||last.nextPort?`<div class="small">${last.lastPort?'آخر ميناء: '+esc(last.lastPort):''} ${last.nextPort?' · التالي: '+esc(last.nextPort):''}</div>`:''}
       ${last.eta?`<div style="margin-top:4px">📅 الوصول المتوقع: <b>${fdate(last.eta)}</b></div>`:''}
@@ -818,6 +860,8 @@ function tabTrack(s,c){
       ${s.containerNo?`<a class="btn o s" target="_blank" href="https://www.google.com/search?q=${encodeURIComponent((s.shippingLine||'')+' container tracking '+s.containerNo.split(',')[0].trim())}">تتبع الحاوية</a>`:''}
       ${s.trackUrl?`<a class="btn o s" target="_blank" href="${esc(s.trackUrl)}">🔗 رابطي</a>`:''}
     </div>
+    <div class="hl a small" style="margin-top:10px"><div class="row"><span class="sp">📷 <b>تحديث من صورة:</b> افتح VesselFinder أو موقع الخط الملاحي أو رسالة الوكيل، خذ سكرين شوت وارفعه — البرنامج بيقرأ الموعد ويحدّث التواريخ.</span>
+      <label class="btn s">📷 رفع صورة<input type="file" multiple accept="image/*,application/pdf" style="display:none" onchange="trackFromImage(this.files);this.value=''"></label></div></div>
     <label class="row small" style="margin-top:10px"><input type="checkbox" data-f="autoEta" ${s.autoEta!==false?'checked':''}> حدّث موعد الوصول المتوقع تلقائياً من نتائج التتبع</label>
     ${log.length>1?`<details style="margin-top:10px"><summary class="small" style="cursor:pointer">📜 سجل الحركة والتغييرات (${log.length})</summary><div style="margin-top:8px">
       ${log.map(l=>`<div class="log ${l.changed?'chg':''}"><div class="t">${ftime(l.at)}${l.changed?' · <b style="color:#a86f00">تغيّر الموعد: '+fdate(l.prevEta)+' ← '+fdate(l.eta)+'</b>':''}</div>
@@ -1143,7 +1187,7 @@ function saveRate(){
 function saveTrackCfg(){CFG.autoTrack=$('#setAuto').checked;CFG.trackHours=num($('#setHrs').value)||24;saveCfg();toast('تم الحفظ')}
 function saveAI(){
   if(S.provider==='claude'){S.apiKey=$('#setKey').value.trim();S.model=$('#setModel').value.trim()||'claude-sonnet-5-5'}
-  else{S.gKey=$('#setGKey').value.trim();S.gModel=$('#setGModel').value.trim()||'gemini-3.5-flash';S.gModelSearch=$('#setGModelS').value.trim()||'gemini-2.5-flash'}
+  else{S.searchOffUntil=0;S.gKey=$('#setGKey').value.trim();S.gModel=$('#setGModel').value.trim()||'gemini-3.5-flash';S.gModelSearch=$('#setGModelS').value.trim()||'gemini-2.5-flash'}
   saveLocalSettings();pushUserPrefs();render();toast('تم الحفظ');
 }
 async function testAI(){toast('جاري الاختبار...');try{const t=await callAI([{type:'text',text:'Reply with just: OK'}],{maxTokens:20});toast('✅ المفتاح يعمل: '+t.trim())}catch(e){toast('❌ '+e.message,5000)}}
