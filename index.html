@@ -541,7 +541,8 @@ function renderDetail(){
   const body=[null,step1,step2,step3,step4,tabResult][t](s,c);
   const stepper=`<div class="stepper noprint">${STEPS.map((st,i)=>{const n=i+1;return `<button class="${n===t?'on':''} ${n<=reached?'done':''}" onclick="goStep(${n})"><span class="n">${n<reached||closed(s)?'✓':n}</span><span class="t">${st.sh}</span></button>`}).join('')}</div>`;
   const nav=`<div class="row noprint" style="margin-top:4px">${t>1?`<button class="btn o" onclick="goStep(${t-1})">→ ${STEPS[t-2].t}</button>`:''}<span class="sp"></span>${t<5?`<button class="btn" onclick="goStep(${t+1})">${STEPS[t].t} ←</button>`:''}</div>`;
-  return `<div class="card noprint" style="padding:12px 14px"><div class="row"><div class="sp"><b style="font-size:17px">${esc(s.title||s.supplier||'شحنة جديدة')}</b><div class="small muted">${esc(s.ref)}${s.acid?' · ACID: '+esc(s.acid):''}</div></div>${statusPill(s)}</div></div>
+  return `<div class="card noprint" style="padding:12px 14px"><div class="row"><div class="sp"><b style="font-size:17px">${esc(s.title||s.supplier||'شحنة جديدة')}</b><div class="small muted">${esc(s.ref)}${s.acid?' · ACID: '+esc(s.acid):''}</div></div>${statusPill(s)}</div>
+    <div class="row" style="margin-top:8px;justify-content:flex-end"><button class="btn o s" onclick="dupShipment()">⧉ تكرار</button><button class="btn d s" onclick="delShipment()">🗑 حذف الشحنة</button></div></div>
   ${c.needsRate?`<div class="alert a noprint" onclick="go('settings')">💱<div class="sp"><b>في مصاريف بالجنيه ولا يوجد سعر دولار معتمد</b><div class="small">اضغط لتحديده من الإعدادات</div></div></div>`:''}
   ${stepper}
   <div data-col="shipments" data-id="${s.id}">${body}</div>${nav}`;
@@ -604,11 +605,12 @@ function payRows(s,c,to){
 }
 function step2(s,c){
   const ag=DB.agents.find(a=>a.id===s.agentId),ic=s.currency||'USD';
-  return `<div class="card"><h3>🧑‍✈️ وكيل الشحن</h3><div class="grid g2 fx">
-    <label class="f">الوكيل<select data-f="agentId"><option value="">— اختر —</option>${DB.agents.map(a=>`<option value="${a.id}" ${a.id===s.agentId?'selected':''}>${esc(a.name)}${a.company?' – '+esc(a.company):''}</option>`).join('')}</select></label>
-    <div class="row" style="align-items:flex-end"><button class="btn o" onclick="quickAgent()">+ وكيل جديد</button>
-      ${ag&&(ag.whatsapp||ag.phone)?`<a class="btn o" target="_blank" href="https://wa.me/${String(ag.whatsapp||ag.phone).replace(/\D/g,'')}">💬</a>`:''}</div>
-    ${F('قيمة الشحن','freightAmount',s.freightAmount,'number')}
+  return `<datalist id="agList">${DB.agents.map(a=>`<option value="${esc(a.name)}">`).join('')}</datalist>
+  <div class="card"><h3>🧑‍✈️ وكيل الشحن وقيمة الشحن</h3><div class="grid g2 fx">
+    <label class="f">اسم وكيل الشحن<input id="agName" list="agList" value="${esc(ag?.name||'')}" placeholder="اكتب أو اختر من السابق" autocomplete="off" onchange="setAgent(this.value)"></label>
+    <label class="f">هاتف الوكيل<div class="row" style="flex-wrap:nowrap"><input id="agPhone" type="tel" value="${esc(ag?.phone||'')}" placeholder="مثال: 201001234567" onchange="setAgentPhone(this.value)">
+      ${ag&&ag.phone?`<a class="btn o s" target="_blank" href="https://wa.me/${String(ag.phone).replace(/\D/g,'')}">💬</a><a class="btn o s" href="tel:${esc(ag.phone)}">📞</a>`:''}</div></label>
+    ${F('قيمة الشحن لهذه الشحنة','freightAmount',s.freightAmount,'number')}
     <label class="f">عملة الشحن${curSel('freightCur',s.freightCur||'USD',[...new Set(['USD','EGP',ic])])}</label>
     ${F('الخط الملاحي (اختياري)','shippingLine',s.shippingLine)}
     ${F('رقم الحاوية (اختياري)','containerNo',s.containerNo)}
@@ -767,7 +769,16 @@ function dupShipment(){
   c.items=c.items.map(i=>({...i,id:uid(),qtyFinal:''}));
   DB.save('shipments',c);openShip(c.id,1);toast('تم إنشاء طلبية مكررة');
 }
-function quickAgent(){const name=prompt('اسم وكيل الشحن:');if(!name)return;const a={id:uid(),name,company:'',phone:'',whatsapp:'',email:'',notes:''};DB.save('agents',a);const s=cur();s.agentId=a.id;DB.save('shipments',s);keepScroll(render);toast('أضيف الوكيل — أكمل بياناته من تبويب الوكلاء')}
+/* وكيل الشحن: بيتحفظ اسمه وهاتفه بس — قيمة الشحن لكل شحنة لحالها */
+function setAgent(name){
+  const s=cur();name=String(name||'').trim();
+  if(!name){s.agentId='';DB.save('shipments',s);return deferRender()}
+  let a=DB.agents.find(x=>x.name.trim().toLowerCase()===name.toLowerCase());
+  if(!a){a={id:uid(),name,phone:''};DB.save('agents',a);toast('🧑‍✈️ انحفظ الوكيل «'+name+'» للمرات الجاية')}
+  s.agentId=a.id;DB.save('shipments',s);deferRender();
+}
+function setAgentPhone(v){const s=cur();if(!s.agentId){const n=document.getElementById('agName');if(n&&n.value.trim())setAgent(n.value);else return toast('اكتب اسم الوكيل أولاً')}const a=DB.agents.find(x=>x.id===s.agentId);if(!a)return;a.phone=toEn(v).trim();DB.save('agents',a);deferRender()}
+function deferRender(){clearTimeout(window._rt);window._rt=setTimeout(()=>keepScroll(render),0)}
 
 /* ---------- الأرقام بأي لغة → إنكليزي ---------- */
 const toEn=v=>String(v??'').replace(/[٠-٩]/g,d=>d.charCodeAt(0)-1632).replace(/[۰-۹]/g,d=>d.charCodeAt(0)-1776).replace(/[٫,،]/g,m=>m==='٫'?'.':'').replace(/٬/g,'');
@@ -810,12 +821,8 @@ function renderAgents(){
   return `<div class="row" style="margin-bottom:12px"><h2 style="margin:0" class="sp">🧑‍✈️ وكلاء الشحن</h2><button class="btn" onclick="addAgent()">+ وكيل</button></div>
   ${DB.agents.length?DB.agents.map(a=>{const st=stats(a);return `<div class="card" data-col="agents" data-id="${a.id}">
     <div class="grid g2 fx">
-      <label class="f">الاسم<input data-f="name" value="${esc(a.name)}"></label>
-      <label class="f">الشركة<input data-f="company" value="${esc(a.company)}"></label>
-      <label class="f">الهاتف<input data-f="phone" type="tel" value="${esc(a.phone)}"></label>
-      <label class="f">واتساب (مع رمز الدولة)<input data-f="whatsapp" type="tel" value="${esc(a.whatsapp)}" placeholder="2010xxxxxxxx"></label>
-      <label class="f">الإيميل<input data-f="email" type="email" value="${esc(a.email)}"></label>
-      <label class="f">ملاحظات<input data-f="notes" value="${esc(a.notes)}"></label>
+      <label class="f">الاسم<input data-f="name" value="${esc(a.name)}" style="font-weight:700"></label>
+      <label class="f">الهاتف<input data-f="phone" type="tel" value="${esc(a.phone)}" placeholder="مثال: 201001234567"></label>
     </div>
     <div class="grid g4" style="margin-top:10px">
       <div class="kpi"><div class="l">شحنات</div><div class="v" style="font-size:18px">${st.n} <span class="small muted">(${st.active} جارية)</span></div></div>
@@ -825,11 +832,11 @@ function renderAgents(){
     </div>
     <div class="row" style="margin-top:10px">
       ${a.phone?`<a class="btn o s" href="tel:${esc(a.phone)}">📞</a>`:''}
-      ${a.whatsapp||a.phone?`<a class="btn o s" target="_blank" href="https://wa.me/${String(a.whatsapp||a.phone).replace(/\D/g,'')}">💬 واتساب</a>`:''}
+      ${a.phone?`<a class="btn o s" target="_blank" href="https://wa.me/${String(a.phone).replace(/\D/g,'')}">💬 واتساب</a>`:''}
       <span class="sp"></span><button class="btn d s" onclick="delAgent('${a.id}')">🗑 حذف</button></div>
   </div>`}).join(''):'<div class="empty"><div class="ic">🧑‍✈️</div>لا يوجد وكلاء بعد</div>'}`;
 }
-function addAgent(){DB.save('agents',{id:uid(),name:'وكيل جديد',company:'',phone:'',whatsapp:'',email:'',notes:''});render()}
+function addAgent(){const name=prompt('اسم وكيل الشحن:');if(!name||!name.trim())return;DB.save('agents',{id:uid(),name:name.trim(),phone:''});render()}
 function delAgent(id){if(DB.shipments.some(s=>s.agentId===id)&&!confirm('هذا الوكيل مرتبط بشحنات. حذف على أي حال؟'))return;if(!confirm('تأكيد الحذف؟'))return;DB.remove('agents',id);render()}
 
 /* ======================================================
