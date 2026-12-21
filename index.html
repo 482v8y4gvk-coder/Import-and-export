@@ -173,7 +173,9 @@ const DOCK={
 };
 const EGP='ج.م';
 const DEVICE=JSON.parse(localStorage.getItem('shp_settings')||'{}');
-const S={fbConfig:DEVICE.fbConfig,apiKey:DEVICE.apiKey,model:DEVICE.model||'claude-sonnet-5-5'}; // إعدادات هذا الجهاز فقط
+const S={fbConfig:DEVICE.fbConfig,provider:DEVICE.provider||'gemini',gKey:DEVICE.gKey,gModel:DEVICE.gModel||'gemini-3.5-flash',gModelSearch:DEVICE.gModelSearch||'gemini-2.5-flash',
+  apiKey:DEVICE.apiKey,model:DEVICE.model||'claude-sonnet-5-5'}; // إعدادات هذا الجهاز فقط
+const hasAI=()=>S.provider==='claude'?!!S.apiKey:!!S.gKey;
 const CFG_DEFAULT={autoTrack:true,trackHours:24,rateHistory:[]};
 const CFG={...CFG_DEFAULT}; // إعدادات الشركة الحالية (سعر الدولار...)
 const RATE=()=>num(CFG.usdRate);
@@ -284,7 +286,7 @@ const DB={
 };
 const compName=()=>DB.companies.find(c=>c.id===DB.cid)?.name||'';
 const compColor=()=>DB.companies.find(c=>c.id===DB.cid)?.color||COLORS[0];
-function saveLocalSettings(){localStorage.setItem('shp_settings',JSON.stringify({fbConfig:S.fbConfig,apiKey:S.apiKey,model:S.model}))}
+function saveLocalSettings(){const {fbConfig,provider,gKey,gModel,gModelSearch,apiKey,model}=S;localStorage.setItem('shp_settings',JSON.stringify({fbConfig,provider,gKey,gModel,gModelSearch,apiKey,model}))}
 function saveCfg(){
   if(DB.mode==='cloud'&&DB.user)DB.ref('config').doc('main').set(JSON.parse(JSON.stringify(CFG)),{merge:true});
   else localStorage.setItem('shp_cfg_'+DB.cid,JSON.stringify(CFG));
@@ -520,12 +522,12 @@ function tabInfo(s,c){
 /* ---------- المستندات + القراءة الذكية ---------- */
 function tabDocs(s){
   const docs=s.docs||[];
-  const noKey=!S.apiKey?`<div class="alert a" onclick="go('settings')">🤖<div class="sp"><b>القراءة التلقائية تحتاج مفتاح Claude API</b><div class="small">أضفه من الإعدادات أولاً</div></div></div>`:'';
+  const noKey=!hasAI()?`<div class="alert a" onclick="go('settings')">🤖<div class="sp"><b>القراءة التلقائية تحتاج مفتاح Gemini المجاني</b><div class="small">أضفه من الإعدادات أولاً</div></div></div>`:'';
   return noKey+`<div class="hl small" style="margin-bottom:12px">🔒 الملفات لا تُحفظ: البرنامج يقرأ المستند، يأخذ المعلومات، ثم يمسح الملف فوراً. يبقى فقط اسم المستند والبيانات المستخرجة.</div>`
   +Object.entries(DOCK).map(([k,d])=>{
     const list=docs.filter(x=>x.kind===k);
     return `<div class="card"><h3>${d.ic} ${d.t}<span class="sp"></span>
-      <label class="btn s ${S.apiKey?'':'o'}">📷 رفع / تصوير<input type="file" multiple accept="application/pdf,image/*,.xlsx,.xls,.csv" style="display:none" onchange="uploadDocs('${k}',this.files);this.value=''"></label></h3>
+      <label class="btn s ${hasAI()?'':'o'}">📷 رفع / تصوير<input type="file" multiple accept="application/pdf,image/*,.xlsx,.xls,.csv" style="display:none" onchange="uploadDocs('${k}',this.files);this.value=''"></label></h3>
       ${k==='bl'?'<div class="small muted">بعد قراءتها: يتعبّى اسم المركب والخط الملاحي والحاوية، ويبدأ التتبع تلقائياً.</div>':''}
       ${k==='packing'?'<div class="small muted">يقرأ الكراتين والأوزان والحجم (CBM) لكل صنف — مفيد لتوزيع المصاريف حسب الوزن أو الحجم.</div>':''}
       ${list.map(x=>{
@@ -559,7 +561,7 @@ async function fileToBlock(file){
 }
 async function uploadDocs(kind,files){
   const s=cur();if(!s||!files.length)return;
-  if(!S.apiKey){toast('أضف مفتاح Claude API من الإعدادات أولاً — البرنامج لا يحتفظ بالملفات',4000);return}
+  if(!hasAI()){toast('أضف مفتاح الذكاء الاصطناعي من الإعدادات أولاً — البرنامج لا يحتفظ بالملفات',4000);return}
   for(const file of files){
     try{
       const block=await fileToBlock(file);
@@ -572,6 +574,32 @@ async function uploadDocs(kind,files){
 }
 function delDoc(id){const s=cur();if(!confirm('حذف سجل المستند؟ (البيانات المطبّقة على الشحنة تبقى)'))return;s.docs=(s.docs||[]).filter(d=>d.id!==id);delete memFiles[id];DB.save('shipments',s);keepScroll(render)}
 
+/* --- الذكاء الاصطناعي: Gemini (مجاني) أو Claude --- */
+function callAI(content,{search=false,json=false,maxTokens=4096}={}){
+  if(S.provider==='claude')return callClaude(content,{tools:search?[{type:'web_search_20250305',name:'web_search',max_uses:6}]:undefined,maxTokens});
+  return callGemini(content,{search,json,maxTokens});
+}
+async function callGemini(content,{search,json,maxTokens}){
+  if(!S.gKey)throw new Error('لا يوجد مفتاح Gemini — أضفه من الإعدادات');
+  const parts=content.map(b=>b.type==='text'?{text:b.text}:{inline_data:{mime_type:b.source.media_type,data:b.source.data}});
+  const model=search?S.gModelSearch||'gemini-2.5-flash':S.gModel||'gemini-3.5-flash';
+  const body={contents:[{role:'user',parts}],generationConfig:{maxOutputTokens:Math.max(maxTokens,8192),temperature:0.1}};
+  if(search)body.tools=[{google_search:{}}];else if(json)body.generationConfig.responseMimeType='application/json';
+  const res=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+    {method:'POST',headers:{'content-type':'application/json','x-goog-api-key':S.gKey},body:JSON.stringify(body)});
+  const data=await res.json().catch(()=>({}));
+  if(!res.ok){
+    const m=data?.error?.message||('HTTP '+res.status);
+    if(res.status===429)throw new Error('تجاوزت الحد المجاني المؤقت لـ Gemini — جرّب بعد دقيقة'+(search?' (أو التتبع اليومي انتهى)':''));
+    throw new Error(m);
+  }
+  const cand=data.candidates?.[0];
+  const text=(cand?.content?.parts||[]).map(p=>p.text||'').join('\n');
+  if(!text)throw new Error('لم يرجع Gemini نتيجة ('+(cand?.finishReason||'فارغ')+')');
+  const out=new String(text);
+  out.sources=(cand.groundingMetadata?.groundingChunks||[]).map(c=>c.web?.uri).filter(Boolean).slice(0,4);
+  return out;
+}
 /* --- Claude API --- */
 async function callClaude(content,{tools,maxTokens=4096}={}){
   if(!S.apiKey)throw new Error('لا يوجد مفتاح API — أضفه من الإعدادات');
@@ -605,7 +633,7 @@ async function extractDoc(docId){
   busy[docId]=true;safeRender();
   try{
     const prompt=d.kind==='packing'?PROMPTS.packing:d.kind==='bl'?PROMPTS.bl:PROMPTS.invoiceLike(d.kind);
-    const out=parseJSON(await callClaude([block,{type:'text',text:prompt}]));
+    const out=parseJSON(await callAI([block,{type:'text',text:prompt}],{json:true}));
     delete memFiles[docId]; // مسح الملف من الذاكرة بعد القراءة
     if(DB.cid!==cid){busy[docId]=false;return}
     d.extracted=out;d.extractedAt=Date.now();DB.save('shipments',s);
@@ -624,7 +652,7 @@ function previewApply(docId){
   const kv=(k,v)=>v?`<div class="line"><span>${k}</span><b>${esc(Array.isArray(v)?v.join(', '):v)}</b></div>`:'';
   if(d.kind==='bl'){
     html=kv('رقم البوليصة',x.bl_no)+kv('الخط الملاحي',x.shipping_line)+kv('المركب',x.vessel)+kv('الرحلة',x.voyage)+kv('الحاويات',x.container_nos)+kv('ميناء الشحن',x.port_of_loading)+kv('ميناء الوصول',x.port_of_discharge)+kv('تاريخ الشحن على المركب',x.shipped_on_board_date)+kv('الشاحن',x.shipper);
-    html+=`<div class="small muted" style="margin-top:8px">عند التطبيق: تنتقل الشحنة لمرحلة «تم الشحن» إذا كانت قبلها${S.apiKey?'، ويبدأ البحث عن موعد الوصول':''}.</div>`;
+    html+=`<div class="small muted" style="margin-top:8px">عند التطبيق: تنتقل الشحنة لمرحلة «تم الشحن» إذا كانت قبلها${hasAI()?'، ويبدأ البحث عن موعد الوصول':''}.</div>`;
   }else{
     const its=x.items||[];
     html=kv('المورد',x.supplier)+kv('رقم الفاتورة',x.invoice_no)+kv('التاريخ',x.date)+kv('العملة',x.currency)+kv('الحاوية',x.container_no)+kv('المجموع',x.total!=null?fmt(x.total):'');
@@ -664,7 +692,7 @@ function applyExtract(docId){
     if(!s.title&&s.items.length)s.title=s.items.slice(0,2).map(i=>i.name).join(' + ')+(s.items.length>2?' ...':'');
   }
   d.appliedAt=Date.now();DB.save('shipments',s);closeModal();
-  if(d.kind==='bl'&&S.apiKey&&(s.vessel||s.containerNo)){view.tab='track';render();trackShipment(s.id)}
+  if(d.kind==='bl'&&hasAI()&&(s.vessel||s.containerNo)){view.tab='track';render();trackShipment(s.id)}
   else{view.tab=d.kind==='bl'?'info':'items';render()}
   toast('✅ تم التطبيق');
 }
@@ -684,7 +712,7 @@ Search vessel trackers (VesselFinder, MarineTraffic, MyShipTracking) for the ves
 Reply with ONLY a JSON object:
 {"vessel_found":boolean,"status":"short status in Arabic","current_location":string|null,"last_port":string|null,"next_port":string|null,"eta_discharge":"YYYY-MM-DD"|null,"arrived":boolean,"confidence":"high"|"medium"|"low","summary_ar":"one or two sentences in Arabic","sources":[string]}
 If you can't find reliable information, set confidence "low" and leave unknown fields null. Never invent dates.`;
-    const r=parseJSON(await callClaude([{type:'text',text:prompt}],{tools:[{type:'web_search_20250305',name:'web_search',max_uses:6}],maxTokens:3000}));
+    const aiOut=await callAI([{type:'text',text:prompt}],{search:true,maxTokens:3000});const r=parseJSON(aiOut);if(aiOut.sources&&!(r.sources||[]).length)r.sources=aiOut.sources;
     if(DB.cid!==cid){busy['trk_'+id]=false;return}
     const prev=(s.trackLog||[]).slice().reverse().find(l=>l.eta);
     const prevEta=prev?.eta||s.eta||null;
@@ -701,10 +729,10 @@ If you can't find reliable information, set confidence "low" and leave unknown f
   busy['trk_'+id]=false;safeRender();
 }
 async function autoTrack(){
-  if(!S.apiKey||CFG.autoTrack===false)return;
+  if(!hasAI()||CFG.autoTrack===false)return;
   const h=num(CFG.trackHours)||24;const cid=DB.cid;
   const due=DB.shipments.filter(s=>{const st=s.stage||0;return st>=2&&st<=4&&(s.vessel||s.containerNo||s.blNo)&&(Date.now()-(s.lastTrackAt||0))>h*36e5});
-  for(const s of due){if(DB.cid!==cid)return;await trackShipment(s.id,true)}
+  for(const s of due){if(DB.cid!==cid)return;await trackShipment(s.id,true);if(S.provider!=='claude')await new Promise(r=>setTimeout(r,8000))}
 }
 
 function tabTrack(s,c){
@@ -993,11 +1021,18 @@ function renderSettings(){
     <label class="row small"><input type="checkbox" id="setAuto" ${CFG.autoTrack!==false?'checked':''}> تتبع الشحنات في البحر تلقائياً عند فتح البرنامج</label>
     <label class="row small" style="margin-top:6px">كل <input id="setHrs" type="number" value="${esc(CFG.trackHours||24)}" style="max-width:70px"> ساعة</label>
     <button class="btn" style="margin-top:10px" onclick="saveTrackCfg()">حفظ</button></div>
-  <div class="card"><h3>🤖 مفتاح Claude API (لهذا الجهاز)</h3>
-    <label class="f">مفتاح API<input id="setKey" type="password" autocomplete="off" value="${esc(S.apiKey||'')}" placeholder="sk-ant-..." style="direction:ltr"></label>
-    <label class="f" style="margin-top:8px">الموديل<input id="setModel" value="${esc(S.model||'claude-sonnet-5-5')}" style="direction:ltr"></label>
+  <div class="card"><h3>🤖 الذكاء الاصطناعي (قراءة المستندات والتتبع)</h3>
+    <div class="seg" style="margin-bottom:10px"><button class="${S.provider!=='claude'?'on':''}" onclick="S.provider='gemini';saveLocalSettings();render()">Google Gemini — مجاني</button><button class="${S.provider==='claude'?'on':''}" onclick="S.provider='claude';saveLocalSettings();render()">Claude — مدفوع</button></div>
+    ${S.provider!=='claude'?`
+    <label class="f">مفتاح Gemini<input id="setGKey" type="password" autocomplete="off" value="${esc(S.gKey||'')}" placeholder="AIza..." style="direction:ltr"></label>
+    <div class="grid g2" style="margin-top:8px">
+      <label class="f">موديل قراءة المستندات<input id="setGModel" value="${esc(S.gModel)}" style="direction:ltr"></label>
+      <label class="f">موديل التتبع (بحث Google)<input id="setGModelS" value="${esc(S.gModelSearch)}" style="direction:ltr"></label></div>
+    <div class="small muted" style="margin-top:8px">⚠️ بالخطة المجانية، Google قد تستخدم المحتوى المُرسل لتحسين منتجاتها — يعني صور الفواتير اللي بتقرأها.</div>`
+    :`<label class="f">مفتاح Claude API<input id="setKey" type="password" autocomplete="off" value="${esc(S.apiKey||'')}" placeholder="sk-ant-..." style="direction:ltr"></label>
+    <label class="f" style="margin-top:8px">الموديل<input id="setModel" value="${esc(S.model||'claude-sonnet-5-5')}" style="direction:ltr"></label>`}
     <div class="small muted" style="margin-top:8px">المفتاح يُحفظ على هذا الجهاز فقط، ويخدم الشركتين.</div>
-    <button class="btn" style="margin-top:10px" onclick="saveAI()">حفظ</button> ${S.apiKey?'<button class="btn o" onclick="testAI()">اختبار المفتاح</button>':''}</div>
+    <button class="btn" style="margin-top:10px" onclick="saveAI()">حفظ</button> ${hasAI()?'<button class="btn o" onclick="testAI()">اختبار المفتاح</button>':''}</div>
   <div class="card"><h3>☁️ Firebase (مزامنة بين الأجهزة)</h3>
     <p class="small muted">الحالة: <b>${DB.mode==='cloud'?'متصل'+(DB.user?' — '+esc(DB.user.email):''):'تخزين محلي على هذا الجهاز فقط'}</b></p>
     <textarea id="fbCfg" style="min-height:130px;direction:ltr;text-align:left;font-family:monospace;font-size:12px" placeholder='const firebaseConfig = { apiKey: "...", authDomain: "...", projectId: "...", ... };'>${S.fbConfig?esc(JSON.stringify(S.fbConfig,null,2)):''}</textarea>
@@ -1041,8 +1076,12 @@ function saveRate(){
   saveCfg();render();toast('✅ اعتُمد سعر الدولار '+fmt(r,2)+' لـ'+compName());
 }
 function saveTrackCfg(){CFG.autoTrack=$('#setAuto').checked;CFG.trackHours=num($('#setHrs').value)||24;saveCfg();toast('تم الحفظ')}
-function saveAI(){S.apiKey=$('#setKey').value.trim();S.model=$('#setModel').value.trim()||'claude-sonnet-5-5';saveLocalSettings();render();toast('تم الحفظ')}
-async function testAI(){toast('جاري الاختبار...');try{const t=await callClaude([{type:'text',text:'Reply with just: OK'}],{maxTokens:10});toast('✅ المفتاح يعمل: '+t.trim())}catch(e){toast('❌ '+e.message,5000)}}
+function saveAI(){
+  if(S.provider==='claude'){S.apiKey=$('#setKey').value.trim();S.model=$('#setModel').value.trim()||'claude-sonnet-5-5'}
+  else{S.gKey=$('#setGKey').value.trim();S.gModel=$('#setGModel').value.trim()||'gemini-3.5-flash';S.gModelSearch=$('#setGModelS').value.trim()||'gemini-2.5-flash'}
+  saveLocalSettings();render();toast('تم الحفظ');
+}
+async function testAI(){toast('جاري الاختبار...');try{const t=await callAI([{type:'text',text:'Reply with just: OK'}],{maxTokens:20});toast('✅ المفتاح يعمل: '+t.trim())}catch(e){toast('❌ '+e.message,5000)}}
 function saveFb(){
   const t=$('#fbCfg').value;const m=t.match(/\{[\s\S]*\}/);if(!m)return toast('لم أجد إعدادات صحيحة');
   try{const cfg=(new Function('return '+m[0]))();if(!cfg.projectId||!cfg.apiKey)throw 0;S.fbConfig=cfg;saveLocalSettings();location.reload()}
