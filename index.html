@@ -191,6 +191,7 @@ td.n,th.n{text-align:left;direction:ltr;white-space:nowrap}
 const STAGES=['تم الطلب','جاهز للشحن','تم الشحن','في البحر','وصل الميناء','قيد التخليص','وصل المستودع'];
 const STAGE_IC=['📝','📦','🚢','🌊','⚓','🛃','🏭'];
 const INV_CURS=['USD','CNY','EUR','AED','SAR','GBP','TRY','INR','JPY'];
+const OTHER_TYPES=['مصاريف نموذج 4','عمولة بنك','مصاريف إدارية','أخرى'];
 const COST_TYPES=['أجور التخليص','رسوم جمركية','ضريبة القيمة المضافة','أجور البنك','أرضيات وتخزين','نقل داخلي','تحميل وتنزيل','تأمين','فحص ومواصفات','عمولة مستخلص','أخرى'];
 /* العملة المحلية لكل شركة (بالبيانات بتنخزن برمز 'EGP' = «العملة المحلية» مهما كانت) */
 const LOCS={EGP:['ج.م','جنيه مصري'],SAR:['ر.س','ريال سعودي'],AED:['د.إ','درهم إماراتي'],JOD:['د.أ','دينار أردني'],KWD:['د.ك','دينار كويتي'],QAR:['ر.ق','ريال قطري'],
@@ -396,9 +397,10 @@ function calc(s,rateOverride){
   const freight=P(s.freightAmount,s.freightCur||'USD',s.freightRate0);
   const byType={};
   costs.forEach(x=>{const p=P(x.amount,x.cur||'EGP',x.rate);byType[x.type]=add(byType[x.type]||Z,p)});
-  const extras=sum(Object.values(byType));
+  const extras=sum(Object.values(byType)); // مبالغ المخلص فقط
+  const others=sum((s.otherCosts||[]).map(x=>{const p=P(x.amount,x.cur||'EGP',x.rate);byType[x.type]=add(byType[x.type]||Z,p);return p}));
   const extrasEGP=costs.filter(c=>(c.cur||'EGP')==='EGP').reduce((a,c)=>a+num(c.amount),0);
-  const over={u:freight.u+fees.u+extras.u,l:freight.l+fees.l+extras.l};
+  const over={u:freight.u+fees.u+extras.u+others.u,l:freight.l+fees.l+extras.l+others.l};
   /* فرق المحوّل عن الفاتورة: سماح = التكلفة على المحوّل فعلاً، رصيد = يبقى بالحساب */
   const paidSupUSD=paidSup.u;
   const diffUSD=paidSupUSD-goodsUSD;
@@ -421,11 +423,11 @@ function calc(s,rateOverride){
   const sd=s.stageDates||{};
   const dur={total:days(sd[0],sd[6]),sofar:sd[0]&&!sd[6]?days(sd[0],today()):null};
   const brokerRemainL=extras.l-brokerPaid.l;
-  const L={goodsUSD:goodsUSD*rate,goodsCostUSD:goodsCostL,freightUSD:freight.l,transferFees:fees.l,extrasUSD:extras.l,overhead:over.l,totalUSD:totalL,
+  const L={othersUSD:others.l,goodsUSD:goodsUSD*rate,goodsCostUSD:goodsCostL,freightUSD:freight.l,transferFees:fees.l,extrasUSD:extras.l,overhead:over.l,totalUSD:totalL,
     paidSupUSD:paidSup.l,agentPaidUSD:agentPaid.l,brokerPaidUSD:brokerPaid.l};
   return {rate,base,locked,fx,goodsInitInv,goodsInv,goodsUSD,totalQty,paidSupUSD,remainUSD:waived?0:goodsUSD-paidSupUSD,diffUSD,hasDiff,waived,asBalance,goodsCostUSD,
     agentPaidUSD:agentPaid.u,agentRemainUSD:freight.u-agentPaid.u,brokerPaidUSD:brokerPaid.u,brokerRemainL,brokerRemainUSD:rate?brokerRemainL/rate:extras.u-brokerPaid.u,
-    freightUSD:freight.u,transferFees:fees.u,extrasUSD:extras.u,extrasEGP,overhead:over.u,totalUSD,totalEGP:totalL,L,byType,
+    freightUSD:freight.u,transferFees:fees.u,extrasUSD:extras.u,othersUSD:others.u,extrasEGP,overhead:over.u,totalUSD,totalEGP:totalL,L,byType,
     uplift:rate&&goodsCostL?over.l/goodsCostL*100:(goodsCostUSD?over.u/goodsCostUSD*100:0),rows,dur,fallback,needsRate};
 }
 
@@ -493,7 +495,7 @@ function renderDash(){
   const C={};all.forEach(s=>C[s.id]=calc(s));
   const active=all.filter(s=>!closed(s)),done=all.filter(closed);
   const transitUSD=active.reduce((a,s)=>a+C[s.id].goodsUSD,0);
-  const noAcid=active.filter(s=>!String(s.acid||'').trim());
+  const noAcid=active.filter(s=>!s.noAcid&&!String(s.acid||'').trim());
   const owedSup=all.filter(s=>C[s.id].remainUSD>0.009),owedSupUSD=owedSup.reduce((a,s)=>a+C[s.id].remainUSD,0);
   const credSup=all.filter(s=>C[s.id].remainUSD<-0.009),credSupUSD=credSup.reduce((a,s)=>a-C[s.id].remainUSD,0);
   const owedAg=all.filter(s=>C[s.id].agentRemainUSD>1),owedAgUSD=owedAg.reduce((a,s)=>a+C[s.id].agentRemainUSD,0);
@@ -527,7 +529,7 @@ function shipCard(s){
     <div class="meta">${esc(s.ref)}${s.supplier&&s.title?' · '+esc(s.supplier):''}${ag?' · 🧑‍✈️ '+esc(ag.name):''}</div></div>${statusPill(s)}</div>
     <div class="row small muted" style="margin-top:8px">
       <span>💰 ${usd(c.goodsUSD)}</span>
-      <span style="color:${acid?'var(--green)':'var(--red)'}">${acid?'🆔 ACID ✓':'🆔 بدون ACID'}</span>
+      ${s.noAcid?'':`<span style="color:${acid?'var(--green)':'var(--red)'}">${acid?'🆔 ACID ✓':'🆔 بدون ACID'}</span>`}
       ${closed(s)?`<span>🧮 مصاريف ${fmt(c.uplift,1)}%</span><span>💱 ${fmt(c.rate,2)}</span>`:''}
       ${c.remainUSD>0.009?`<span style="color:var(--red)">علينا للمورد: ${usd(c.remainUSD)}</span>`:c.remainUSD<-0.009?`<span style="color:var(--blue)">لنا عند المورد: ${usd(-c.remainUSD)}</span>`:''}
       ${c.agentRemainUSD>1?`<span style="color:#a86f00">وكيل: ${usd(c.agentRemainUSD,0)}</span>`:''}
@@ -542,7 +544,7 @@ function renderList(){
   const list=DB.shipments.filter(s=>{
     if(view.filter==='active'&&closed(s))return false;
     if(view.filter==='done'&&!closed(s))return false;
-    if(view.filter==='noacid'&&(closed(s)||String(s.acid||'').trim()))return false;
+    if(view.filter==='noacid'&&(closed(s)||s.noAcid||String(s.acid||'').trim()))return false;
     if(!q)return true;
     const ag=DB.agents.find(a=>a.id===s.agentId);
     return [s.ref,s.title,s.supplier,s.invoiceNo,s.piNo,s.acid,s.containerNo,s.blNo,ag?.name,...(s.items||[]).map(i=>i.name+' '+(i.type||''))].join(' ').toLowerCase().includes(q);
@@ -596,9 +598,11 @@ function step1(s,c){
     <label class="f">عملة الفاتورة${curSel('currency',ic,INV_CURS)}</label>
     ${ic!=='USD'?F('1 '+ic+' = ? دولار','fxToUsd',s.fxToUsd,'number'):'<span></span>'}
   </div>
-  <div class="hl ${acid?'':'a'}" style="margin-top:12px"><label class="f" style="color:inherit"><b>🆔 ACID NUMBER</b>
+  <div class="hl ${acid||s.noAcid?'':'a'}" style="margin-top:12px;${s.noAcid?'background:#eef1f5':''}">
+    ${s.noAcid?'':`<label class="f" style="color:inherit"><b>🆔 ACID NUMBER</b>
     <input data-f="acid" value="${esc(s.acid)}" placeholder="لم يُسجّل بعد" style="direction:ltr;font-weight:800;letter-spacing:1px" autocomplete="off"></label>
-    <div class="small" style="margin-top:4px">${acid?'✅ تم تسجيل ACID':'⚠️ لم يُعمل ACID لهذه الشحنة بعد'}</div></div>
+    <div class="small" style="margin-top:4px">${acid?'✅ تم تسجيل ACID':'⚠️ لم يُعمل ACID لهذه الشحنة بعد'}</div>`}
+    <label class="row small" style="margin-top:${s.noAcid?0:8}px;cursor:pointer"><input type="checkbox" data-f="noAcid" ${s.noAcid?'checked':''}> <b>هذه الشحنة لا تحتاج ACID</b></label></div>
   </div>
   <div class="card"><h3>📦 الأصناف (مبدئي) <span class="sp"></span><button class="btn s" onclick="addRow('items')">+ صنف</button></h3>
   ${items.length?items.map((it,i)=>`<div class="item" data-list="items" data-lid="${it.id}">
@@ -765,6 +769,7 @@ function step4(s,c){
     <div class="line"><span>🚢 الشحن</span>${both2(c.freightUSD,c.L.freightUSD)}</div>
     <div class="line"><span>🏦 أجور التحويلات</span>${both2(c.transferFees,c.L.transferFees)}</div>
     <div class="line"><span>🛃 التخليص</span>${both2(c.extrasUSD,c.L.extrasUSD)}</div>
+    ${c.othersUSD?`<div class="line"><span>➕ مصاريف أخرى</span>${both2(c.othersUSD,c.L.othersUSD)}</div>`:''}
     <div class="line tot"><span>الإجمالي</span>${both2(c.overhead,c.L.overhead)}</div>
   </div>
   <div class="card" style="border:2px solid ${closed(s)?'var(--green)':'var(--amber)'}">
@@ -798,6 +803,17 @@ function tabResult(s,c0){
         <div class="hl ${showToday?'a':''} small" style="margin-top:8px">${showToday?'📊 التفاصيل تحت محسوبة <b>بسعر اليوم</b> — للمقارنة فقط، والشحنة بتضل على سعر الاستلام.':'التفاصيل تحت بسعر الاستلام.'}
           الفرق الإجمالي بين السعرين: <b style="color:${today_.totalEGP>c0.totalEGP?'var(--red)':'var(--green)'}">${today_.totalEGP>c0.totalEGP?'+':''}${egp(today_.totalEGP-c0.totalEGP,0)}</b></div></div>`:''}`
     :`<div class="small">الشحنة لم تصل بعد — تُحسب بالسعر المعتمد الحالي <b>${R?fmt(R,2):'(غير محدد)'}</b>، ويتثبت لما تضغط «استلمت البضاعة» بمرحلة التخليص.</div>`}
+  </div>
+  <div class="card noprint"><h3>➕ مصاريف أخرى</h3>
+    <div class="small muted" style="margin-bottom:8px">مصاريف مش تبع المخلص ولا الشحن — بتنضاف على التكلفة وبتتوزع على الأصناف.</div>
+    <div class="chips" style="margin-bottom:10px">${OTHER_TYPES.map(t=>`<span class="chip" onclick="addRow('otherCosts',{type:'${t}'})">+ ${t}</span>`).join('')}</div>
+    ${(s.otherCosts||[]).map(x=>{const cu=x.cur||'EGP',r0=num(x.rate)||c0.base;const u=cu==='EGP'?(r0?num(x.amount)/r0:0):num(x.amount);return `<div class="item" data-list="otherCosts" data-lid="${x.id}">
+      <div class="h"><select data-f="type" class="sp" style="font-weight:700">${[...new Set([...OTHER_TYPES,x.type])].map(t=>`<option ${t===x.type?'selected':''}>${esc(t)}</option>`).join('')}</select><button class="btn d s" onclick="delRow('otherCosts','${x.id}')">✕</button></div>
+      <div class="grid g3 k3"><label class="f">المبلغ${N('amount',x.amount)}</label>
+        <label class="f">العملة${curSel('cur',cu,['EGP','USD'])}</label>
+        <label class="f">ملاحظة<input data-f="note" value="${esc(x.note)}"></label></div>
+      <div class="small muted lv" style="margin-top:4px">= ${cu==='EGP'?usd(u):egp(u*c0.rate)}</div>${cu==='EGP'?rateField(x,c0):''}</div>`}).join('')}
+    ${(s.otherCosts||[]).length?`<div class="line tot"><span>إجمالي المصاريف الأخرى</span>${both2(c0.othersUSD,c0.L.othersUSD)}</div>`:''}
   </div>
   <div class="card noprint"><div class="small muted" style="margin-bottom:6px">توزيع المصاريف على الأصناف:</div>
     <div class="seg">${segB('value','حسب القيمة')}${segB('qty','حسب الكمية')}</div>
@@ -852,7 +868,7 @@ function closeShipment(){
   const s=cur();if(!RATE()&&!confirm('لا يوجد سعر دولار معتمد — متابعة بدون تثبيت السعر؟'))return;
   s.stage=6;s.step=5;s.stageDates=s.stageDates||{};if(!s.stageDates[6])s.stageDates[6]=today();
   if(!num(s.lockedRate)){s.lockedRate=RATE();s.lockedAt=today()}
-  [...(s.transfers||[]),...(s.costs||[])].forEach(r=>{if(!num(r.rate)&&s.lockedRate)r.rate=s.lockedRate});
+  [...(s.transfers||[]),...(s.costs||[]),...(s.otherCosts||[])].forEach(r=>{if(!num(r.rate)&&s.lockedRate)r.rate=s.lockedRate});
   DB.save('shipments',s);toast('✅ تم الاستلام وتثبيت سعر الدولار '+fmt(s.lockedRate,2),3000);view.tab=5;render();scrollTo(0,0);
 }
 function reopenShipment(){const s=cur();if(!confirm('إلغاء الاستلام؟ الشحنة بترجع تنحسب بسعر الدولار الحالي.'))return;s.stage=0;s.step=4;delete s.lockedRate;delete s.lockedAt;if(s.stageDates)delete s.stageDates[6];DB.save('shipments',s);keepScroll(render)}
@@ -861,7 +877,7 @@ function addRow(list,init={}){
   const s=cur();s[list]=s[list]||[];
   const base={items:{type:'',name:'',unit:'',qtyInit:'',qtyFinal:'',price:''},
     transfers:{date:today(),to:'supplier',amount:'',currency:s.currency||'USD',feePct:'',feeFixed:'',feeCur:'EGP',note:''},
-    costs:{type:'أخرى',amount:'',cur:'EGP',note:''}}[list];
+    costs:{type:'أخرى',amount:'',cur:'EGP',note:''},otherCosts:{type:'أخرى',amount:'',cur:'EGP',note:''}}[list];
   const row={id:uid(),...base,...init};if(list!=='items'&&shipRate(s))row.rate=shipRate(s);s[list].push(row);DB.save('shipments',s);keepScroll(render);
   setTimeout(()=>{const el=document.querySelector(`[data-lid="${row.id}"]`);if(el){el.scrollIntoView({block:'center',behavior:'smooth'});
     const inp=el.querySelector(list==='items'?(row.type?'[data-f=name]':'[data-f=type],[data-f=name],[data-f=qtyFinal]'):'[data-f=amount]');inp&&inp.focus()}},60);
@@ -871,7 +887,7 @@ function delShipment(){const s=cur();if(!confirm('حذف الشحنة '+(s.title
 function dupShipment(){
   const s=cur();
   const c={...JSON.parse(JSON.stringify(s)),id:uid(),ref:nextRef(),title:(s.title||'')+' (تكرار)',stage:0,step:1,stageDates:{0:today()},
-    acid:'',containerNo:'',invoiceNo:'',piNo:'',transfers:[],costs:[],notes:'',createdAt:Date.now()};
+    acid:'',containerNo:'',invoiceNo:'',piNo:'',transfers:[],costs:[],otherCosts:[],notes:'',createdAt:Date.now()};
   delete c.lockedRate;delete c.lockedAt;
   c.items=c.items.map(i=>({...i,id:uid(),qtyFinal:''}));
   DB.save('shipments',c);openShip(c.id,1);toast('تم إنشاء طلبية مكررة');
@@ -919,7 +935,7 @@ function applyField(el){
   const f=el.dataset.f;let old;
   if(f.includes('.')){const[a,b]=f.split('.');target[a]=target[a]||{};old=target[a][b];if(v)target[a][b]=v;else delete target[a][b]}
   else{old=target[f];target[f]=v}
-  if(row&&host.dataset.col==='shipments'&&/^(transfers|costs)$/.test(row.dataset.list)&&!num(target.rate)&&f!=='rate'&&shipRate(obj))target.rate=shipRate(obj);
+  if(row&&host.dataset.col==='shipments'&&/^(transfers|costs|otherCosts)$/.test(row.dataset.list)&&!num(target.rate)&&f!=='rate'&&shipRate(obj))target.rate=shipRate(obj);
   return {col:host.dataset.col,obj,changed:String(old??'')!==String(v??'')};
 }
 /* حفظ فوري لأي خانة مفتوحة قبل أي انتقال (الآيفون ما بيطلع من الخانة لما تكبس زر) */
