@@ -227,6 +227,7 @@ const fdate=d=>d?new Date(d).toLocaleDateString('ar-EG',{day:'numeric',month:'sh
 const ftime=t=>t?new Date(t).toLocaleString('ar-EG',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'—';
 function toast(m,ms=2200){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('on'),ms)}
 function loadScript(src){return new Promise((ok,no)=>{if(document.querySelector(`script[src="${src}"]`))return ok();const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=no;document.head.appendChild(s)})}
+const both2=(u,l)=>`<span class="r"><b>${usd(u)}</b>${l?`<div class="small muted">${egp(l)}</div>`:''}</span>`;
 const both=(u,rate)=>`<span class="r"><b>${usd(u)}</b>${rate?`<div class="small muted">${egp(u*rate)}</div>`:''}</span>`;
 const busy={};
 
@@ -369,31 +370,43 @@ function shipRate(s){return ((s.stage||0)>=6&&num(s.lockedRate)>0)?num(s.lockedR
 function calc(s,rateOverride){
   const items=s.items||[],tr=s.transfers||[],costs=s.costs||[];
   const locked=(s.stage||0)>=6&&num(s.lockedRate)>0;
-  const rate=rateOverride??shipRate(s);
+  const base=shipRate(s);                 // سعر الشحنة (المثبت وقت الاستلام أو سعر اليوم إذا لم تُستلم)
+  const rate=rateOverride??base;          // السعر المستعمل لتقييم ما دُفع بالدولار
   const fx=(s.currency||'USD')==='USD'?1:num(s.fxToUsd);
-  const toUSD=(a,c)=>{a=num(a);c=c||'USD';if(c==='USD')return a;if(c==='EGP')return rate?a/rate:0;if(c===s.currency)return a*fx;return 0};
-  let egpAmounts=0;
+  let needsRate=false;
+  /* كل مبلغ له قيمتان: u بالدولار و l بالعملة المحلية
+     - المدفوع بالدولار: الدولار ثابت، والمحلي = دولار × السعر الحالي
+     - المدفوع بالعملة المحلية: المحلي ثابت، والدولار = محلي ÷ سعر الصرف وقت الدفع (مثبت) */
+  const P=(a,c,r0)=>{a=num(a);c=c||'USD';
+    if(c==='USD')return {u:a,l:a*rate};
+    if(c==='EGP'){const r=num(r0)||base;if(a&&!r)needsRate=true;return {l:a,u:r?a/r:0}}
+    if(c===s.currency){const u=a*fx;return {u,l:u*rate}}
+    return {u:0,l:0}};
+  const add=(x,y)=>({u:x.u+y.u,l:x.l+y.l}),Z={u:0,l:0},sum=a=>a.reduce(add,Z);
   const goodsInitInv=items.reduce((a,it)=>a+num(it.qtyInit)*num(it.price),0);
   const goodsInv=items.reduce((a,it)=>a+qOf(it)*num(it.price),0);
   const goodsUSD=goodsInv*fx;
   const totalQty=items.reduce((a,it)=>a+qOf(it),0);
-  const feeOf=t=>{const c=t.currency||s.currency||'USD';const pct=toUSD(t.amount,c)*num(t.feePct)/100;const fc=t.feeCur||'EGP';if(fc==='EGP')egpAmounts+=num(t.feeFixed);return pct+toUSD(t.feeFixed,fc)};
-  const transferFees=tr.reduce((a,t)=>a+feeOf(t),0);
-  const paidSupUSD=tr.filter(t=>t.to==='supplier').reduce((a,t)=>a+toUSD(t.amount,t.currency||s.currency),0);
-  const agentPaidUSD=tr.filter(t=>t.to==='agent').reduce((a,t)=>a+toUSD(t.amount,t.currency||s.currency),0);
-  const brokerPaidUSD=tr.filter(t=>t.to==='broker').reduce((a,t)=>a+toUSD(t.amount,t.currency||'EGP'),0);
-  const freightUSD=toUSD(s.freightAmount,s.freightCur||'USD');
-  if((s.freightCur||'USD')==='EGP')egpAmounts+=num(s.freightAmount);
+  const amtP=t=>P(t.amount,t.currency||(t.to==='broker'?'EGP':s.currency),t.rate);
+  const feeP=t=>{const a=amtP(t),p=num(t.feePct)/100;return add({u:a.u*p,l:a.l*p},P(t.feeFixed,t.feeCur||'EGP',t.rate))};
+  const fees=sum(tr.map(feeP));
+  const paidSup=sum(tr.filter(t=>t.to==='supplier').map(amtP));
+  const agentPaid=sum(tr.filter(t=>t.to==='agent').map(amtP));
+  const brokerPaid=sum(tr.filter(t=>t.to==='broker').map(amtP));
+  const freight=P(s.freightAmount,s.freightCur||'USD',s.freightRate0);
+  const byType={};
+  costs.forEach(x=>{const p=P(x.amount,x.cur||'EGP',x.rate);byType[x.type]=add(byType[x.type]||Z,p)});
+  const extras=sum(Object.values(byType));
   const extrasEGP=costs.filter(c=>(c.cur||'EGP')==='EGP').reduce((a,c)=>a+num(c.amount),0);
-  egpAmounts+=extrasEGP;
-  const extrasUSD=costs.reduce((a,c)=>a+toUSD(c.amount,c.cur||'EGP'),0);
-  const overhead=freightUSD+transferFees+extrasUSD;
+  const over={u:freight.u+fees.u+extras.u,l:freight.l+fees.l+extras.l};
   /* فرق المحوّل عن الفاتورة: سماح = التكلفة على المحوّل فعلاً، رصيد = يبقى بالحساب */
-  const diffUSD=paidSupUSD-goodsUSD; // موجب = محوّل أكثر (لنا) ، سالب = محوّل أقل (علينا)
+  const paidSupUSD=paidSup.u;
+  const diffUSD=paidSupUSD-goodsUSD;
   const hasDiff=paidSupUSD>0&&goodsUSD>0&&Math.abs(diffUSD)>0.009;
   const waived=hasDiff&&s.diffMode==='waive',asBalance=hasDiff&&s.diffMode==='balance';
   const goodsCostUSD=waived?paidSupUSD:goodsUSD,factor=goodsUSD?goodsCostUSD/goodsUSD:1;
-  const totalUSD=goodsCostUSD+overhead;
+  const goodsCostL=goodsCostUSD*rate;
+  const totalUSD=goodsCostUSD+over.u,totalL=goodsCostL+over.l;
   const m=s.allocMethod||'value';
   const basisOf=(it,q)=>m==='qty'?q:m==='weight'?num(it.weight):m==='cbm'?num(it.cbm):q*num(it.price);
   let sumBasis=items.reduce((a,it)=>a+basisOf(it,qOf(it)),0);
@@ -401,17 +414,19 @@ function calc(s,rateOverride){
   const rows=items.map(it=>{
     const q=qOf(it),valUSD=q*num(it.price)*fx;
     const share=fallback?(goodsUSD?valUSD/goodsUSD:0):(sumBasis?basisOf(it,q)/sumBasis:0);
-    const alloc=overhead*share,tot=valUSD*factor+alloc,unitUSD=q?tot/q:0;
-    return {it,q,valUSD,alloc,totalUSD:tot,unitUSD,unitEGP:unitUSD*rate,priceUSD:num(it.price)*fx,
+    const alloc=over.u*share,allocL=over.l*share,tot=valUSD*factor+alloc,totL=valUSD*factor*rate+allocL;
+    return {it,q,valUSD,alloc,allocL,totalUSD:tot,totalL:totL,unitUSD:q?tot/q:0,unitEGP:q?totL/q:0,priceUSD:num(it.price)*fx,
       diff:num(it.qtyFinal)&&num(it.qtyInit)?num(it.qtyFinal)-num(it.qtyInit):0};
   });
   const sd=s.stageDates||{};
-  const dur={total:days(sd[0],sd[6]),prep:days(sd[0],sd[2]),transit:days(sd[2],sd[4]),clear:days(sd[4],sd[6]),
-    sofar:sd[0]&&!sd[6]?days(sd[0],today()):null,delay:s.eta&&sd[6]?days(s.eta,sd[6]):null,toEta:s.eta&&!sd[6]?days(today(),s.eta):null};
-  return {rate,locked,fx,goodsInitInv,goodsInv,goodsUSD,totalQty,paidSupUSD,remainUSD:waived?0:goodsUSD-paidSupUSD,diffUSD,hasDiff,waived,asBalance,goodsCostUSD,agentPaidUSD,agentRemainUSD:freightUSD-agentPaidUSD,brokerPaidUSD,
-    freightUSD,transferFees,extrasUSD,extrasEGP,overhead,totalUSD,totalEGP:totalUSD*rate,
-    uplift:goodsCostUSD?overhead/goodsCostUSD*100:0,rows,dur,fallback,
-    needsRate:!rate&&egpAmounts>0,late:(s.stage||0)<6&&s.eta&&s.eta<today(),brokerRemainUSD:extrasUSD-brokerPaidUSD};
+  const dur={total:days(sd[0],sd[6]),sofar:sd[0]&&!sd[6]?days(sd[0],today()):null};
+  const brokerRemainL=extras.l-brokerPaid.l;
+  const L={goodsUSD:goodsUSD*rate,goodsCostUSD:goodsCostL,freightUSD:freight.l,transferFees:fees.l,extrasUSD:extras.l,overhead:over.l,totalUSD:totalL,
+    paidSupUSD:paidSup.l,agentPaidUSD:agentPaid.l,brokerPaidUSD:brokerPaid.l};
+  return {rate,base,locked,fx,goodsInitInv,goodsInv,goodsUSD,totalQty,paidSupUSD,remainUSD:waived?0:goodsUSD-paidSupUSD,diffUSD,hasDiff,waived,asBalance,goodsCostUSD,
+    agentPaidUSD:agentPaid.u,agentRemainUSD:freight.u-agentPaid.u,brokerPaidUSD:brokerPaid.u,brokerRemainL,brokerRemainUSD:rate?brokerRemainL/rate:extras.u-brokerPaid.u,
+    freightUSD:freight.u,transferFees:fees.u,extrasUSD:extras.u,extrasEGP,overhead:over.u,totalUSD,totalEGP:totalL,L,byType,
+    uplift:rate&&goodsCostL?over.l/goodsCostL*100:(goodsCostUSD?over.u/goodsCostUSD*100:0),rows,dur,fallback,needsRate};
 }
 
 /* ======================================================
@@ -611,11 +626,18 @@ function step1(s,c){
 }
 
 /* ---------- ٢) الشحن والتحويلات ---------- */
+/* سعر الصرف وقت الدفع — يُسجَّل تلقائياً ويثبّت قيمة المدفوع بالعملة المحلية */
+function rateField(row,c){return `<div class="row small" style="margin-top:6px;color:var(--muted)"><span class="sp">🔒 سعر الصرف وقت الدفع (المحلي ثابت):</span>
+  <input ${NUM_ATTR} data-f="rate" value="${esc(row.rate||'')}" placeholder="${fmt(c.base,2)}" style="max-width:90px;padding:5px 8px;font-size:14px"></div>`}
 function payRows(s,c,to,phase){
   const ic=s.currency||'USD',tr=(s.transfers||[]).filter(t=>t.to===to&&(!phase||(t.phase||'pre')===phase));
   const curOpts=[...new Set(['USD',ic,'EGP'])];
-  return tr.map((t,i)=>{const amtUSD=(t.currency||ic)==='USD'?num(t.amount):(t.currency||ic)==='EGP'?(c.rate?num(t.amount)/c.rate:0):num(t.amount)*c.fx;
-    const feeUSD=amtUSD*num(t.feePct)/100+((t.feeCur||'EGP')==='EGP'?(c.rate?num(t.feeFixed)/c.rate:0):num(t.feeFixed));
+  return tr.map((t,i)=>{const cu=t.currency||(to==='agent'?'USD':to==='broker'?'EGP':ic),r0=num(t.rate)||c.base;
+    const amtUSD=cu==='USD'?num(t.amount):cu==='EGP'?(r0?num(t.amount)/r0:0):num(t.amount)*c.fx;
+    const amtL=cu==='EGP'?num(t.amount):amtUSD*c.rate;
+    const fixedL=(t.feeCur||'EGP')==='EGP',feeUSD=amtUSD*num(t.feePct)/100+(fixedL?(r0?num(t.feeFixed)/r0:0):num(t.feeFixed));
+    const feeL=amtL*num(t.feePct)/100+(fixedL?num(t.feeFixed):num(t.feeFixed)*c.rate);
+    const usesLoc=cu==='EGP'||(fixedL&&num(t.feeFixed));
     return `<div class="item" data-list="transfers" data-lid="${t.id}">
     <div class="h"><b class="muted">${i+1}</b><input type="date" data-f="date" value="${esc(t.date)}" style="max-width:170px"><span class="sp"></span><button class="btn d s" onclick="delRow('transfers','${t.id}')">✕</button></div>
     <div class="grid g2 k2"><label class="f">المبلغ${N('amount',t.amount)}</label><label class="f">العملة${curSel('currency',t.currency||(to==='agent'?'USD':to==='broker'?'EGP':ic),curOpts)}</label></div>
@@ -624,7 +646,8 @@ function payRows(s,c,to,phase){
       <label class="f">أجور ثابتة${N('feeFixed',t.feeFixed,'placeholder="0"')}</label>
       <label class="f">عملة الأجور${curSel('feeCur',t.feeCur||'EGP',['EGP','USD'])}</label></div>
     <div class="row" style="margin-top:6px"><input data-f="note" value="${esc(t.note)}" placeholder="البنك / ملاحظة" class="sp">
-      <span class="small muted lv">${feeUSD?`أجور: <b>${usd(feeUSD)}</b>${c.rate?' = '+egp(feeUSD*c.rate):''}`:''}</span></div></div>`}).join('');
+      <span class="small muted lv">${feeUSD||feeL?`أجور: <b>${usd(feeUSD)}</b>${feeL?' = '+egp(feeL):''}`:''}</span></div>
+    ${usesLoc?rateField(t,c):''}</div>`}).join('');
 }
 function step2(s,c){
   const ag=DB.agents.find(a=>a.id===s.agentId),ic=s.currency||'USD';
@@ -656,11 +679,11 @@ function finalPay(s,c){
   return `  <div class="card"><h3>🏦 تحويل المبلغ النهائي للمورد <span class="sp"></span><button class="btn s" onclick="addRow('transfers',{to:'supplier',phase:'final'})">+ تحويل</button></h3>
     <div class="small muted" style="margin-bottom:8px">أجور البنك: مبلغ ثابت (${LOC().name} أو دولار) أو نسبة من قيمة التحويل أو الاتنين.</div>
     ${payRows(s,c,'supplier','final')||'<p class="muted small">لم يُسجّل تحويل نهائي بعد</p>'}
-    <div class="line"><span>قيمة الفاتورة النهائية</span>${both(c.goodsUSD,c.rate)}</div>
+    <div class="line"><span>قيمة الفاتورة النهائية</span>${both2(c.goodsUSD,c.L.goodsUSD)}</div>
     <div class="line"><span>الدفعة المقدمة</span>${both(paidPhase(s,c,'pre'),c.rate)}</div>
     <div class="line"><span>التحويل النهائي</span>${both(paidPhase(s,c,'final'),c.rate)}</div>
-    <div class="line"><span>إجمالي المحوّل للمورد</span>${both(c.paidSupUSD,c.rate)}</div>
-    <div class="line"><span>أجور التحويلات</span>${both(c.transferFees,c.rate)}</div>
+    <div class="line"><span>إجمالي المحوّل للمورد</span>${both2(c.paidSupUSD,c.L.paidSupUSD)}</div>
+    <div class="line"><span>أجور التحويلات</span>${both2(c.transferFees,c.L.transferFees)}</div>
     ${supBalanceLine(c)}
     ${c.hasDiff?`<div class="hl ${c.waived?'':'a'}" style="margin-top:10px">
       <div class="small" style="margin-bottom:8px">${c.diffUSD>0?`المحوّل <b>أكثر</b> من الفاتورة بـ <b>${usd(c.diffUSD)}</b>`:`المحوّل <b>أقل</b> من الفاتورة بـ <b>${usd(-c.diffUSD)}</b>`} — كيف نعتبر الفرق؟</div>
@@ -672,8 +695,8 @@ function finalPay(s,c){
   </div>
   <div class="card"><h3>🚢 تسديد مبلغ الشحن للوكيل <span class="sp"></span><button class="btn s" onclick="addRow('transfers',{to:'agent',currency:'USD'})">+ دفعة</button></h3>
     ${payRows(s,c,'agent')||'<p class="muted small">لم تُسجّل أي دفعة للوكيل</p>'}
-    <div class="line"><span>قيمة الشحن</span>${both(c.freightUSD,c.rate)}</div>
-    <div class="line"><span>المدفوع للوكيل</span>${both(c.agentPaidUSD,c.rate)}</div>
+    <div class="line"><span>قيمة الشحن</span>${both2(c.freightUSD,c.L.freightUSD)}</div>
+    <div class="line"><span>المدفوع للوكيل</span>${both2(c.agentPaidUSD,c.L.agentPaidUSD)}</div>
     <div class="line tot"><span>المتبقي للوكيل</span><b style="color:${c.agentRemainUSD>1?'var(--red)':'var(--green)'}">${c.freightUSD?(c.agentRemainUSD>1?usd(c.agentRemainUSD):'مسدد بالكامل ✓'):'—'}</b></div>
   </div>
 `;
@@ -724,25 +747,25 @@ function step4(s,c){
   <div class="card"><h3>🛃 مبالغ التخليص</h3>
   <div class="small muted" style="margin-bottom:8px">بالعملة المحلية (${LOC().name}) افتراضياً — تتحول للدولار بسعر ${c.locked?'الشحنة المثبت':'اليوم المعتمد'}: <b>${c.rate?fmt(c.rate,2):'غير محدد!'}</b></div>
   <div class="chips" style="margin-bottom:12px">${COST_TYPES.map(t=>`<span class="chip" onclick="addRow('costs',{type:'${t}'})">+ ${t}</span>`).join('')}</div>
-  ${costs.map(x=>{const cu=x.cur||'EGP';const u=cu==='EGP'?(c.rate?num(x.amount)/c.rate:0):num(x.amount);return `<div class="item" data-list="costs" data-lid="${x.id}">
+  ${costs.map(x=>{const cu=x.cur||'EGP',r0=num(x.rate)||c.base;const u=cu==='EGP'?(r0?num(x.amount)/r0:0):num(x.amount);return `<div class="item" data-list="costs" data-lid="${x.id}">
     <div class="h"><select data-f="type" class="sp" style="font-weight:700">${COST_TYPES.map(t=>`<option ${t===x.type?'selected':''}>${t}</option>`).join('')}</select><button class="btn d s" onclick="delRow('costs','${x.id}')">✕</button></div>
     <div class="grid g3 k3"><label class="f">المبلغ${N('amount',x.amount)}</label>
       <label class="f">العملة${curSel('cur',cu,['EGP','USD'])}</label>
       <label class="f">ملاحظة<input data-f="note" value="${esc(x.note)}"></label></div>
-    <div class="small muted lv" style="margin-top:4px">= ${cu==='EGP'?usd(u):egp(u*c.rate)}</div></div>`}).join('')}
-  <div class="line tot"><span>إجمالي مبالغ التخليص</span>${both(c.extrasUSD,c.rate)}</div>
+    <div class="small muted lv" style="margin-top:4px">= ${cu==='EGP'?usd(u):egp(u*c.rate)}</div>${cu==='EGP'?rateField(x,c):''}</div>`}).join('')}
+  <div class="line tot"><span>إجمالي مبالغ التخليص</span>${both2(c.extrasUSD,c.L.extrasUSD)}</div>
   </div>
   <div class="card"><h3>💵 تسديدات المخلص <span class="sp"></span><button class="btn s" onclick="addRow('transfers',{to:'broker',currency:'EGP'})">+ دفعة</button></h3>
     ${payRows(s,c,'broker')||'<p class="muted small">لم تُسجّل أي دفعة للمخلص</p>'}
-    <div class="line"><span>مبالغ التخليص</span>${both(c.extrasUSD,c.rate)}</div>
-    <div class="line"><span>المدفوع للمخلص</span>${both(c.brokerPaidUSD,c.rate)}</div>
+    <div class="line"><span>مبالغ التخليص</span>${both2(c.extrasUSD,c.L.extrasUSD)}</div>
+    <div class="line"><span>المدفوع للمخلص</span>${both2(c.brokerPaidUSD,c.L.brokerPaidUSD)}</div>
     <div class="line tot"><span>المتبقي للمخلص</span><b style="color:${c.brokerRemainUSD>0.01?'var(--red)':'var(--green)'}">${c.extrasUSD?(c.brokerRemainUSD>0.01?(c.rate?egp(c.brokerRemainUSD*c.rate):usd(c.brokerRemainUSD)):'مسدد بالكامل ✓'):'—'}</b></div>
   </div>
   <div class="card"><h3>➕ إجمالي المصاريف على البضاعة</h3>
-    <div class="line"><span>🚢 الشحن</span>${both(c.freightUSD,c.rate)}</div>
-    <div class="line"><span>🏦 أجور التحويلات</span>${both(c.transferFees,c.rate)}</div>
-    <div class="line"><span>🛃 التخليص</span>${both(c.extrasUSD,c.rate)}</div>
-    <div class="line tot"><span>الإجمالي</span>${both(c.overhead,c.rate)}</div>
+    <div class="line"><span>🚢 الشحن</span>${both2(c.freightUSD,c.L.freightUSD)}</div>
+    <div class="line"><span>🏦 أجور التحويلات</span>${both2(c.transferFees,c.L.transferFees)}</div>
+    <div class="line"><span>🛃 التخليص</span>${both2(c.extrasUSD,c.L.extrasUSD)}</div>
+    <div class="line tot"><span>الإجمالي</span>${both2(c.overhead,c.L.overhead)}</div>
   </div>
   <div class="card" style="border:2px solid ${closed(s)?'var(--green)':'var(--amber)'}">
   ${closed(s)?`<h3>✅ تم استلام البضاعة</h3>
@@ -761,7 +784,8 @@ function tabResult(s,c0){
   const today_=c0.locked&&R&&R!==c0.rate?calc(s,R):null;
   const showToday=!!today_&&view.rateView==='today';
   const c=showToday?today_:c0,cmp=today_?(showToday?c0:today_):null; // cmp = السعر الآخر للمقارنة
-  const byType={};(s.costs||[]).forEach(x=>{const u=(x.cur||'EGP')==='EGP'?(c.rate?num(x.amount)/c.rate:0):num(x.amount);byType[x.type]=(byType[x.type]||0)+u});
+  const pc=(l,u)=>{const g=c.rate?c.L.goodsCostUSD:c.goodsCostUSD,o=c.rate?c.L.overhead:c.overhead,v=c.rate?l:u;
+    return `<div class="small" style="margin-top:2px"><span class="tag">${g?fmt(v/g*100,1):0}% من البضاعة</span></div>`};
   const am=s.allocMethod||'value';
   const segB=(k,t)=>`<button class="${am===k?'on':''}" onclick="setAlloc('${k}')">${t}</button>`;
   return `<div class="printhead"><h2 style="margin:0">${esc(compName())} — تقرير تكلفة شحنة</h2><div>${esc(s.ref)} · ${esc(s.title)} · المورد: ${esc(s.supplier||'—')} · فاتورة: ${esc(s.invoiceNo||'—')} · ACID: ${esc(s.acid||'—')} ${ag?'· الوكيل: '+esc(ag.name):''} · سعر الدولار: ${fmt(c.rate,2)}</div></div>
@@ -779,23 +803,24 @@ function tabResult(s,c0){
     <div class="seg">${segB('value','حسب القيمة')}${segB('qty','حسب الكمية')}</div>
     </div>
   <div class="grid g3" style="margin-bottom:12px">
-    <div class="kpi b"><div class="l">قيمة البضاعة${c.waived?' (المحوّل)':''}</div><div class="v">${usd(c.goodsCostUSD,0)}</div><div class="s">${c.rate?egp(c.goodsCostUSD*c.rate,0):''}</div></div>
-    <div class="kpi a"><div class="l">إجمالي المصاريف</div><div class="v">${usd(c.overhead,0)}</div><div class="s">${c.rate?egp(c.overhead*c.rate,0):''}</div></div>
+    <div class="kpi b"><div class="l">قيمة البضاعة${c.waived?' (المحوّل)':''}</div><div class="v">${usd(c.goodsCostUSD,0)}</div><div class="s">${c.rate?egp(c.L.goodsCostUSD,0):''}</div></div>
+    <div class="kpi a"><div class="l">إجمالي المصاريف</div><div class="v">${usd(c.overhead,0)}</div><div class="s">${c.rate?egp(c.L.overhead,0):''}</div></div>
     <div class="kpi t"><div class="l">نسبة المصاريف</div><div class="v">${fmt(c.uplift,1)}%</div><div class="s">فوق سعر الشراء</div></div>
   </div>
   <div class="card"><h3>📑 تفصيل التكلفة <span class="sp"></span><span class="tag">${showToday?'بسعر اليوم':'سعر الدولار'} ${fmt(c.rate,2)}</span></h3>
-    <div class="line"><span>قيمة البضاعة${c.waived?'<div class="small muted">حسب المحوّل فعلاً (سماح) — الفاتورة '+usd(c.goodsUSD)+'</div>':''}</span>${both(c.goodsCostUSD,c.rate)}</div>
-    <div class="line"><span>الشحن</span>${both(c.freightUSD,c.rate)}</div>
-    <div class="line"><span>أجور التحويلات</span>${both(c.transferFees,c.rate)}</div>
-    ${Object.entries(byType).map(([k,v])=>`<div class="line"><span>${esc(k)}</span>${both(v,c.rate)}</div>`).join('')}
-    <div class="line tot"><span>التكلفة الإجمالية</span>${both(c.totalUSD,c.rate)}</div>
+    <div class="line"><span>قيمة البضاعة${c.waived?'<div class="small muted">حسب المحوّل فعلاً (سماح) — الفاتورة '+usd(c.goodsUSD)+'</div>':''}</span>${both2(c.goodsCostUSD,c.L.goodsCostUSD)}</div>
+    <div class="line"><span>الشحن${pc(c.L.freightUSD,c.freightUSD)}</span>${both2(c.freightUSD,c.L.freightUSD)}</div>
+    <div class="line"><span>أجور التحويلات${pc(c.L.transferFees,c.transferFees)}</span>${both2(c.transferFees,c.L.transferFees)}</div>
+    ${Object.entries(c.byType).map(([k,v])=>`<div class="line"><span>${esc(k)}${pc(v.l,v.u)}</span>${both2(v.u,v.l)}</div>`).join('')}
+    <div class="line"><span><b>إجمالي المصاريف</b>${pc(c.L.overhead,c.overhead)}</span>${both2(c.overhead,c.L.overhead)}</div>
+    <div class="line tot"><span>التكلفة الإجمالية</span>${both2(c.totalUSD,c.L.totalUSD)}</div>
   </div>
   <div class="card"><h3>🏷️ سعر التكلفة لكل صنف <span class="sp"></span><span class="tag">${showToday?'بسعر اليوم':'سعر الدولار'} ${fmt(c.rate,2)}</span></h3>
   ${c.rows.length?`<div class="narrow">${c.rows.map((r,i)=>`<div class="icard"><div class="row"><b class="sp">${esc(r.it.name||'—')}</b><span class="small muted">${esc(r.it.type||'')}</span></div>
     <div class="row" style="margin-top:6px;align-items:flex-end"><div class="sp"><div class="small muted">تكلفة ${esc(r.it.unit||'الوحدة')}</div><div class="big2">${c.rate?egp(r.unitEGP,2):'—'}</div><div class="small"><b>${usd(r.unitUSD,4)}</b></div></div>
     <div class="small muted" style="text-align:left">الكمية: <b>${fmt(r.q)}</b><br>سعر الشراء: ${usd(r.priceUSD,4)}<br>نصيبه من المصاريف: ${usd(r.alloc)}</div></div>
     ${cmp?(()=>{const o=cmp.rows[i];const d=r.unitEGP-o.unitEGP;return `<div class="small" style="margin-top:6px;border-top:1px dashed var(--line);padding-top:6px">${showToday?'بسعر الاستلام':'بسعر اليوم'} (${fmt(cmp.rate,2)}): <b>${egp(o.unitEGP,2)}</b> · ${usd(o.unitUSD,4)} <span style="color:${d>0?'var(--red)':'var(--green)'}">(${showToday?'الفرق':'الفرق'} ${d>0?'+':''}${fmt(showToday?d:-d,2)})</span></div>`})():''}</div>`).join('')}
-    <div class="line tot"><span>الإجمالي</span>${both(c.totalUSD,c.rate)}</div></div>`:''}
+    <div class="line tot"><span>الإجمالي</span>${both2(c.totalUSD,c.L.totalUSD)}</div></div>`:''}
   ${c.rows.length?`<div class="tw wide"><table><thead><tr><th>الصنف</th><th class="n">الكمية</th><th class="n">سعر الشراء $</th><th class="n">نصيبه من المصاريف $</th><th class="n">تكلفة الوحدة $</th><th class="n">تكلفة الوحدة ${EGP}</th>${cmp?`<th class="n">${showToday?'بسعر الاستلام':'بسعر اليوم'} ${EGP}</th><th class="n">الفرق</th>`:''}<th class="n">الإجمالي $</th></tr></thead><tbody>
   ${c.rows.map((r,i)=>`<tr><td><b>${esc(r.it.name||'—')}</b>${r.it.type?`<div class="small muted">${esc(r.it.type)}</div>`:''}</td>
     <td class="n">${fmt(r.q)} ${esc(r.it.unit||'')}</td><td class="n">${fmt(r.priceUSD,4)}</td><td class="n">${fmt(r.alloc)}</td>
@@ -827,6 +852,7 @@ function closeShipment(){
   const s=cur();if(!RATE()&&!confirm('لا يوجد سعر دولار معتمد — متابعة بدون تثبيت السعر؟'))return;
   s.stage=6;s.step=5;s.stageDates=s.stageDates||{};if(!s.stageDates[6])s.stageDates[6]=today();
   if(!num(s.lockedRate)){s.lockedRate=RATE();s.lockedAt=today()}
+  [...(s.transfers||[]),...(s.costs||[])].forEach(r=>{if(!num(r.rate)&&s.lockedRate)r.rate=s.lockedRate});
   DB.save('shipments',s);toast('✅ تم الاستلام وتثبيت سعر الدولار '+fmt(s.lockedRate,2),3000);view.tab=5;render();scrollTo(0,0);
 }
 function reopenShipment(){const s=cur();if(!confirm('إلغاء الاستلام؟ الشحنة بترجع تنحسب بسعر الدولار الحالي.'))return;s.stage=0;s.step=4;delete s.lockedRate;delete s.lockedAt;if(s.stageDates)delete s.stageDates[6];DB.save('shipments',s);keepScroll(render)}
@@ -836,7 +862,7 @@ function addRow(list,init={}){
   const base={items:{type:'',name:'',unit:'',qtyInit:'',qtyFinal:'',price:''},
     transfers:{date:today(),to:'supplier',amount:'',currency:s.currency||'USD',feePct:'',feeFixed:'',feeCur:'EGP',note:''},
     costs:{type:'أخرى',amount:'',cur:'EGP',note:''}}[list];
-  const row={id:uid(),...base,...init};s[list].push(row);DB.save('shipments',s);keepScroll(render);
+  const row={id:uid(),...base,...init};if(list!=='items'&&shipRate(s))row.rate=shipRate(s);s[list].push(row);DB.save('shipments',s);keepScroll(render);
   setTimeout(()=>{const el=document.querySelector(`[data-lid="${row.id}"]`);if(el){el.scrollIntoView({block:'center',behavior:'smooth'});
     const inp=el.querySelector(list==='items'?(row.type?'[data-f=name]':'[data-f=type],[data-f=name],[data-f=qtyFinal]'):'[data-f=amount]');inp&&inp.focus()}},60);
 }
@@ -893,6 +919,7 @@ function applyField(el){
   const f=el.dataset.f;let old;
   if(f.includes('.')){const[a,b]=f.split('.');target[a]=target[a]||{};old=target[a][b];if(v)target[a][b]=v;else delete target[a][b]}
   else{old=target[f];target[f]=v}
+  if(row&&host.dataset.col==='shipments'&&/^(transfers|costs)$/.test(row.dataset.list)&&!num(target.rate)&&f!=='rate'&&shipRate(obj))target.rate=shipRate(obj);
   return {col:host.dataset.col,obj,changed:String(old??'')!==String(v??'')};
 }
 /* حفظ فوري لأي خانة مفتوحة قبل أي انتقال (الآيفون ما بيطلع من الخانة لما تكبس زر) */
