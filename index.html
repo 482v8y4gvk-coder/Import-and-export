@@ -176,6 +176,7 @@ td.n,th.n{text-align:left;direction:ltr;white-space:nowrap}
 <nav class="bottom">
   <button data-v="dash"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>اللوحة</button>
   <button data-v="list"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7l9-4 9 4-9 4-9-4z"/><path d="M3 7v10l9 4 9-4V7"/><path d="M12 11v10"/></svg>الشحنات</button>
+  <button data-v="suppliers"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 21V9l6-4v4l6-4v4l6-4v16z"/><path d="M7 17h2M11 17h2M15 17h2"/></svg>الموردين</button>
   <button data-v="agents"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6 7-6s7 2 7 6"/><path d="M16 4a4 4 0 010 8M22 21c0-3-2-5-4-5.5"/></svg>الوكلاء</button>
   <button data-v="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>الإعدادات</button>
 </nav>
@@ -191,7 +192,14 @@ const STAGES=['تم الطلب','جاهز للشحن','تم الشحن','في ا
 const STAGE_IC=['📝','📦','🚢','🌊','⚓','🛃','🏭'];
 const INV_CURS=['USD','CNY','EUR','AED','SAR','GBP','TRY','INR','JPY'];
 const COST_TYPES=['أجور التخليص','رسوم جمركية','ضريبة القيمة المضافة','أجور البنك','أرضيات وتخزين','نقل داخلي','تحميل وتنزيل','تأمين','فحص ومواصفات','عمولة مستخلص','أخرى'];
-const EGP='ج.م';
+/* العملة المحلية لكل شركة (بالبيانات بتنخزن برمز 'EGP' = «العملة المحلية» مهما كانت) */
+const LOCS={EGP:['ج.م','جنيه مصري'],SAR:['ر.س','ريال سعودي'],AED:['د.إ','درهم إماراتي'],JOD:['د.أ','دينار أردني'],KWD:['د.ك','دينار كويتي'],QAR:['ر.ق','ريال قطري'],
+  BHD:['د.ب','دينار بحريني'],OMR:['ر.ع','ريال عماني'],IQD:['د.ع','دينار عراقي'],SYP:['ل.س','ليرة سورية'],LBP:['ل.ل','ليرة لبنانية'],TRY:['₺','ليرة تركية'],
+  LYD:['د.ل','دينار ليبي'],SDG:['ج.س','جنيه سوداني'],YER:['ر.ي','ريال يمني'],MAD:['د.م','درهم مغربي'],TND:['د.ت','دينار تونسي'],DZD:['د.ج','دينار جزائري'],
+  EUR:['€','يورو'],GBP:['£','جنيه إسترليني'],CNY:['¥','يوان صيني']};
+const locCode=()=>CFG.locCode||'EGP';
+const LOC=()=>{const x=LOCS[locCode()]||[locCode(),locCode()];return {sym:x[0],name:x[1],code:locCode()}};
+Object.defineProperty(window,'EGP',{get:()=>LOC().sym});
 /* كود Firebase يُقرأ من ملف firebase-config.js المنفصل — فتحديث index.html لا يمسحه */
 const FIREBASE_CONFIG = (window.FIREBASE_CONFIG&&window.FIREBASE_CONFIG.projectId&&!/الصق/.test(window.FIREBASE_CONFIG.projectId))?window.FIREBASE_CONFIG:null;
 const DEVICE=JSON.parse(localStorage.getItem('shp_settings')||'{}');
@@ -373,13 +381,19 @@ function calc(s,rateOverride){
   const transferFees=tr.reduce((a,t)=>a+feeOf(t),0);
   const paidSupUSD=tr.filter(t=>t.to==='supplier').reduce((a,t)=>a+toUSD(t.amount,t.currency||s.currency),0);
   const agentPaidUSD=tr.filter(t=>t.to==='agent').reduce((a,t)=>a+toUSD(t.amount,t.currency||s.currency),0);
+  const brokerPaidUSD=tr.filter(t=>t.to==='broker').reduce((a,t)=>a+toUSD(t.amount,t.currency||'EGP'),0);
   const freightUSD=toUSD(s.freightAmount,s.freightCur||'USD');
   if((s.freightCur||'USD')==='EGP')egpAmounts+=num(s.freightAmount);
   const extrasEGP=costs.filter(c=>(c.cur||'EGP')==='EGP').reduce((a,c)=>a+num(c.amount),0);
   egpAmounts+=extrasEGP;
   const extrasUSD=costs.reduce((a,c)=>a+toUSD(c.amount,c.cur||'EGP'),0);
   const overhead=freightUSD+transferFees+extrasUSD;
-  const totalUSD=goodsUSD+overhead;
+  /* فرق المحوّل عن الفاتورة: سماح = التكلفة على المحوّل فعلاً، رصيد = يبقى بالحساب */
+  const diffUSD=paidSupUSD-goodsUSD; // موجب = محوّل أكثر (لنا) ، سالب = محوّل أقل (علينا)
+  const hasDiff=paidSupUSD>0&&goodsUSD>0&&Math.abs(diffUSD)>0.009;
+  const waived=hasDiff&&s.diffMode==='waive',asBalance=hasDiff&&s.diffMode==='balance';
+  const goodsCostUSD=waived?paidSupUSD:goodsUSD,factor=goodsUSD?goodsCostUSD/goodsUSD:1;
+  const totalUSD=goodsCostUSD+overhead;
   const m=s.allocMethod||'value';
   const basisOf=(it,q)=>m==='qty'?q:m==='weight'?num(it.weight):m==='cbm'?num(it.cbm):q*num(it.price);
   let sumBasis=items.reduce((a,it)=>a+basisOf(it,qOf(it)),0);
@@ -387,17 +401,17 @@ function calc(s,rateOverride){
   const rows=items.map(it=>{
     const q=qOf(it),valUSD=q*num(it.price)*fx;
     const share=fallback?(goodsUSD?valUSD/goodsUSD:0):(sumBasis?basisOf(it,q)/sumBasis:0);
-    const alloc=overhead*share,tot=valUSD+alloc,unitUSD=q?tot/q:0;
+    const alloc=overhead*share,tot=valUSD*factor+alloc,unitUSD=q?tot/q:0;
     return {it,q,valUSD,alloc,totalUSD:tot,unitUSD,unitEGP:unitUSD*rate,priceUSD:num(it.price)*fx,
       diff:num(it.qtyFinal)&&num(it.qtyInit)?num(it.qtyFinal)-num(it.qtyInit):0};
   });
   const sd=s.stageDates||{};
   const dur={total:days(sd[0],sd[6]),prep:days(sd[0],sd[2]),transit:days(sd[2],sd[4]),clear:days(sd[4],sd[6]),
     sofar:sd[0]&&!sd[6]?days(sd[0],today()):null,delay:s.eta&&sd[6]?days(s.eta,sd[6]):null,toEta:s.eta&&!sd[6]?days(today(),s.eta):null};
-  return {rate,locked,fx,goodsInitInv,goodsInv,goodsUSD,totalQty,paidSupUSD,remainUSD:goodsUSD-paidSupUSD,agentPaidUSD,agentRemainUSD:freightUSD-agentPaidUSD,
+  return {rate,locked,fx,goodsInitInv,goodsInv,goodsUSD,totalQty,paidSupUSD,remainUSD:waived?0:goodsUSD-paidSupUSD,diffUSD,hasDiff,waived,asBalance,goodsCostUSD,agentPaidUSD,agentRemainUSD:freightUSD-agentPaidUSD,brokerPaidUSD,
     freightUSD,transferFees,extrasUSD,extrasEGP,overhead,totalUSD,totalEGP:totalUSD*rate,
-    uplift:goodsUSD?overhead/goodsUSD*100:0,rows,dur,fallback,
-    needsRate:!rate&&egpAmounts>0,late:(s.stage||0)<6&&s.eta&&s.eta<today()};
+    uplift:goodsCostUSD?overhead/goodsCostUSD*100:0,rows,dur,fallback,
+    needsRate:!rate&&egpAmounts>0,late:(s.stage||0)<6&&s.eta&&s.eta<today(),brokerRemainUSD:extrasUSD-brokerPaidUSD};
 }
 
 /* ======================================================
@@ -405,8 +419,8 @@ function calc(s,rateOverride){
 ====================================================== */
 let view={v:'dash',id:null,tab:'info',q:'',filter:'active'};
 function go(v,extra={}){view={...view,v,...extra};render();scrollTo(0,0)}
-document.querySelectorAll('nav.bottom button').forEach(b=>b.onclick=()=>go(b.dataset.v,{id:null}));
-$('#backBtn').onclick=()=>go('list',{id:null});
+document.querySelectorAll('nav.bottom button').forEach(b=>b.onclick=()=>go(b.dataset.v,{id:null,sup:null,back:null}));
+$('#backBtn').onclick=()=>{if(view.v==='suppliers'&&view.sup){view.sup=null;view.iq='';render();scrollTo(0,0)}else if(view.v==='detail'&&view.back){const b=view.back;view.back=null;go(b.v,{sup:b.sup,id:null})}else go('list',{id:null})};
 $('#fab').onclick=()=>newShipment();
 let pendingRender=false;
 const editing=()=>/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName||'');
@@ -423,8 +437,8 @@ function restoreFocus(k){if(!k)return;let el=null;
 function render(){flushActive();const fk=focusKey(document.activeElement);_render();restoreFocus(fk);const hd=document.querySelector('header');if(hd&&hd.offsetHeight)document.documentElement.style.setProperty('--hh',hd.offsetHeight+'px')}
 function _render(){
   const app=$('#app');
-  document.querySelectorAll('nav.bottom button').forEach(b=>b.classList.toggle('on',b.dataset.v===view.v||(view.v==='detail'&&b.dataset.v==='list')));
-  $('#backBtn').style.display=view.v==='detail'?'':'none';
+  document.querySelectorAll('nav.bottom button').forEach(b=>b.classList.toggle('on',b.dataset.v===view.v||(view.v==='detail'&&b.dataset.v===(view.back?.v||'list'))));
+  $('#backBtn').style.display=(view.v==='detail'||(view.v==='suppliers'&&view.sup))?'':'none';
   $('#modeTag').textContent=DB.mode==='cloud'?'☁️':'💾';
   $('#rateTag').textContent=RATE()?'$1 = '+fmt(RATE(),2):'حدد سعر الدولار';
   $('#hTitle').innerHTML=DB.cid?`<span class="cdot" style="background:${compColor()}"></span>${esc(compName())} <span style="font-size:13px;opacity:.7">▾</span>`:'متابعة الشحنات الواردة';
@@ -436,6 +450,7 @@ function _render(){
   else if(view.v==='list')app.innerHTML=renderList();
   else if(view.v==='detail')app.innerHTML=renderDetail();
   else if(view.v==='agents')app.innerHTML=renderAgents();
+  else if(view.v==='suppliers')app.innerHTML=renderSuppliers();
   else if(view.v==='settings')app.innerHTML=renderSettings();
 }
 
@@ -451,34 +466,39 @@ function renderLogin(){
 async function doLogin(){try{await firebase.auth().signInWithEmailAndPassword($('#lgE').value.trim(),$('#lgP').value)}catch(e){toast('خطأ في الدخول: '+(e.code||e.message),3500)}}
 
 /* ---------- اللوحة ---------- */
-const STEPS=[{t:'المعلومات المبدئية',sh:'المبدئي',ic:'📝'},{t:'الشحن والتحويلات',sh:'الشحن',ic:'🚢'},{t:'الفاتورة النهائية',sh:'النهائي',ic:'🧾'},{t:'التخليص',sh:'التخليص',ic:'🛃'},{t:'التكاليف',sh:'التكاليف',ic:'🧮'}];
+const STEPS=[{t:'التعاقد والدفعة المقدمة',sh:'التعاقد',ic:'📝'},{t:'الاتفاق على الشحن',sh:'الشحن',ic:'🚢'},{t:'النهائي والتحويل',sh:'النهائي',ic:'🧾'},{t:'التخليص',sh:'التخليص',ic:'🛃'},{t:'التكاليف',sh:'التكاليف',ic:'🧮'}];
 const closed=s=>(s.stage||0)>=6;
 const stepOf=s=>Math.min(5,Math.max(1,s.step||1));
 const statusPill=s=>closed(s)?`<span class="pill st6">✅ تم الاستلام</span>`:`<span class="pill st${[0,2,4,4,4][stepOf(s)-1]}">${STEPS[stepOf(s)-1].ic} ${STEPS[stepOf(s)-1].t}</span>`;
 function renderDash(){
   const all=DB.shipments;
-  const rateWarn=!RATE()?`<div class="alert a" onclick="go('settings')">💱<div class="sp"><b>حدد سعر الدولار المعتمد</b><div class="small">لازم لتحويل المصاريف بالجنيه وحساب التكلفة</div></div></div>`:'';
+  const rateWarn=!RATE()?`<div class="alert a" onclick="go('settings')">💱<div class="sp"><b>حدد سعر الدولار المعتمد</b><div class="small">لازم لتحويل المبالغ المحلية وحساب التكلفة</div></div></div>`:'';
   if(!all.length)return rateWarn+`<div class="empty"><div class="ic">🚢</div><h2>لا توجد شحنات بعد</h2><p>ابدأ بإضافة أول شحنة.</p>
     <div class="row" style="justify-content:center"><button class="btn" onclick="newShipment()">+ شحنة جديدة</button><button class="btn o" onclick="addSample()">شحنة تجريبية</button></div></div>`;
   const C={};all.forEach(s=>C[s.id]=calc(s));
   const active=all.filter(s=>!closed(s)),done=all.filter(closed);
   const transitUSD=active.reduce((a,s)=>a+C[s.id].goodsUSD,0);
   const noAcid=active.filter(s=>!String(s.acid||'').trim());
-  const owedSup=all.filter(s=>C[s.id].remainUSD>1),owedSupUSD=owedSup.reduce((a,s)=>a+C[s.id].remainUSD,0);
+  const owedSup=all.filter(s=>C[s.id].remainUSD>0.009),owedSupUSD=owedSup.reduce((a,s)=>a+C[s.id].remainUSD,0);
+  const credSup=all.filter(s=>C[s.id].remainUSD<-0.009),credSupUSD=credSup.reduce((a,s)=>a-C[s.id].remainUSD,0);
   const owedAg=all.filter(s=>C[s.id].agentRemainUSD>1),owedAgUSD=owedAg.reduce((a,s)=>a+C[s.id].agentRemainUSD,0);
+  const owedBr=all.filter(s=>C[s.id].brokerRemainUSD>0.5),owedBrUSD=owedBr.reduce((a,s)=>a+C[s.id].brokerRemainUSD,0);
   const ups=done.map(s=>C[s.id].uplift).filter(x=>x>0);const avgUp=ups.length?ups.reduce((a,b)=>a+b,0)/ups.length:null;
   const R=RATE();
   let alerts=rateWarn;
   noAcid.forEach(s=>alerts+=`<div class="alert r" onclick="openShip('${s.id}',1)">🆔<div class="sp"><b>${esc(s.title||s.supplier||s.ref)}</b><div class="small">لم يُسجّل رقم ACID بعد</div></div></div>`);
-  owedSup.slice(0,6).forEach(s=>alerts+=`<div class="alert b" onclick="openShip('${s.id}',2)">💸<div class="sp"><b>${esc(s.title||s.supplier||s.ref)}</b><div class="small">متبقي للمورد ${usd(C[s.id].remainUSD)}</div></div></div>`);
-  owedAg.slice(0,6).forEach(s=>alerts+=`<div class="alert a" onclick="openShip('${s.id}',2)">🧑‍✈️<div class="sp"><b>${esc(s.title||s.supplier||s.ref)}</b><div class="small">متبقي لوكيل الشحن ${usd(C[s.id].agentRemainUSD)}</div></div></div>`);
+  owedSup.slice(0,6).forEach(s=>alerts+=`<div class="alert b" onclick="openShip('${s.id}',3)">💸<div class="sp"><b>${esc(s.title||s.supplier||s.ref)}</b><div class="small">متبقي للمورد ${usd(C[s.id].remainUSD)}</div></div></div>`);
+  credSup.slice(0,6).forEach(s=>alerts+=`<div class="alert b" onclick="openShip('${s.id}',3)">💰<div class="sp"><b>${esc(s.supplier||s.title||s.ref)}</b><div class="small">لنا عند المورد ${usd(-C[s.id].remainUSD)}${C[s.id].asBalance?' (رصيد)':' — حدد سماح أو رصيد'}</div></div></div>`);
+  owedBr.slice(0,6).forEach(s=>alerts+=`<div class="alert v" onclick="openShip('${s.id}',4)">👔<div class="sp"><b>${esc(s.title||s.supplier||s.ref)}</b><div class="small">متبقي للمخلص ${R?egp(C[s.id].brokerRemainUSD*C[s.id].rate,0):usd(C[s.id].brokerRemainUSD)}</div></div></div>`);
+  owedAg.slice(0,6).forEach(s=>alerts+=`<div class="alert a" onclick="openShip('${s.id}',3)">🧑‍✈️<div class="sp"><b>${esc(s.title||s.supplier||s.ref)}</b><div class="small">متبقي لوكيل الشحن ${usd(C[s.id].agentRemainUSD)}</div></div></div>`);
   return `
   <div class="grid g3" style="margin-bottom:12px">
     <div class="kpi t"><div class="l">شحنات جارية</div><div class="v">${active.length}</div><div class="s">${done.length} مستلمة</div></div>
     <div class="kpi b"><div class="l">بضاعة جارية</div><div class="v">${usd(transitUSD,0)}</div><div class="s">${R?egp(transitUSD*R,0):''}</div></div>
     <div class="kpi r"><div class="l">بدون ACID</div><div class="v">${noAcid.length}</div><div class="s">شحنة جارية</div></div>
-    <div class="kpi a"><div class="l">متبقي للموردين</div><div class="v">${usd(owedSupUSD,0)}</div><div class="s">${owedSup.length} شحنة</div></div>
+    <div class="kpi a"><div class="l">متبقي للموردين</div><div class="v">${usd(owedSupUSD,0)}</div><div class="s">${credSupUSD>0.009?'لنا عندهم: '+usd(credSupUSD):owedSup.length+' شحنة'}</div></div>
     <div class="kpi v2"><div class="l">متبقي لوكلاء الشحن</div><div class="v">${usd(owedAgUSD,0)}</div><div class="s">${owedAg.length} شحنة</div></div>
+    <div class="kpi n"><div class="l">متبقي للمخلصين</div><div class="v">${R?egp(owedBrUSD*R,0):usd(owedBrUSD,0)}</div><div class="s">${owedBr.length} شحنة</div></div>
     <div class="kpi g"><div class="l">متوسط المصاريف</div><div class="v">${avgUp!=null?fmt(avgUp,1)+'%':'—'}</div><div class="s">للشحنات المستلمة</div></div>
   </div>
   ${alerts?`<div class="card"><h3>🔔 تحتاج انتباهك</h3>${alerts}</div>`:''}
@@ -494,8 +514,9 @@ function shipCard(s){
       <span>💰 ${usd(c.goodsUSD)}</span>
       <span style="color:${acid?'var(--green)':'var(--red)'}">${acid?'🆔 ACID ✓':'🆔 بدون ACID'}</span>
       ${closed(s)?`<span>🧮 مصاريف ${fmt(c.uplift,1)}%</span><span>💱 ${fmt(c.rate,2)}</span>`:''}
-      ${c.remainUSD>1?`<span style="color:var(--red)">مورد: ${usd(c.remainUSD,0)}</span>`:''}
+      ${c.remainUSD>0.009?`<span style="color:var(--red)">علينا للمورد: ${usd(c.remainUSD)}</span>`:c.remainUSD<-0.009?`<span style="color:var(--blue)">لنا عند المورد: ${usd(-c.remainUSD)}</span>`:''}
       ${c.agentRemainUSD>1?`<span style="color:#a86f00">وكيل: ${usd(c.agentRemainUSD,0)}</span>`:''}
+      ${c.brokerRemainUSD>0.5?`<span style="color:var(--violet)">مخلص: ${c.rate?egp(c.brokerRemainUSD*c.rate,0):usd(c.brokerRemainUSD,0)}</span>`:''}
     </div>
     <div class="prog"><i style="width:${st/5*100}%"></i></div></div>`;
 }
@@ -520,7 +541,7 @@ function renderList(){
 /* ======================================================
    تفاصيل الشحنة — مراحل متتالية
 ====================================================== */
-function openShip(id,tab){const s=DB.shipments.find(x=>x.id===id);go('detail',{id,tab:tab||(s&&closed(s)?5:stepOf(s||{}))})}
+function openShip(id,tab){const s=DB.shipments.find(x=>x.id===id);const back=view.v==='suppliers'?{v:'suppliers',sup:view.sup}:view.v==='detail'?view.back:null;go('detail',{id,back,tab:tab||(s&&closed(s)?5:stepOf(s||{}))})}
 function cur(){return DB.shipments.find(s=>s.id===view.id)}
 const NUM_ATTR='type="text" inputmode="decimal" data-num="1" autocomplete="off"';
 function F(label,f,val,type='text',extra=''){
@@ -528,7 +549,7 @@ function F(label,f,val,type='text',extra=''){
   return `<label class="f">${label}<input ${t} data-f="${f}" value="${esc(val??'')}" ${extra}></label>`;
 }
 function N(f,val,extra=''){return `<input ${NUM_ATTR} data-f="${f}" value="${esc(val??'')}" ${extra}>`}
-function curSel(f,val,opts){return `<select data-f="${f}">${opts.map(x=>`<option value="${x}" ${x===val?'selected':''}>${x==='EGP'?'جنيه (EGP)':x==='USD'?'دولار (USD)':x}</option>`).join('')}</select>`}
+function curSel(f,val,opts){return `<select data-f="${f}">${opts.map(x=>`<option value="${x}" ${x===val?'selected':''}>${x==='EGP'?LOC().name+' ('+locCode()+')':x==='USD'?'دولار (USD)':x}</option>`).join('')}</select>`}
 function renderDetail(){
   const s=cur();if(!s){view.v='list';return renderList()}
   const t=Math.min(5,Math.max(1,num(view.tab)||1));view.tab=t;
@@ -538,7 +559,7 @@ function renderDetail(){
   const nav=`<div class="row noprint" style="margin-top:4px">${t>1?`<button class="btn o" onclick="goStep(${t-1})">→ ${STEPS[t-2].t}</button>`:''}<span class="sp"></span>${t<5?`<button class="btn" onclick="goStep(${t+1})">${STEPS[t].t} ←</button>`:''}</div>`;
   return `<div class="card noprint" style="padding:12px 14px"><div class="row"><div class="sp"><b style="font-size:17px">${esc(s.title||s.supplier||'شحنة جديدة')}</b><div class="small muted">${esc(s.ref)}${s.acid?' · ACID: '+esc(s.acid):''}</div></div>${statusPill(s)}</div>
     <div class="row" style="margin-top:8px;justify-content:flex-end"><button class="btn o s" onclick="dupShipment()">⧉ تكرار</button><button class="btn d s" onclick="delShipment()">🗑 حذف الشحنة</button></div></div>
-  ${c.needsRate?`<div class="alert a noprint" onclick="go('settings')">💱<div class="sp"><b>في مصاريف بالجنيه ولا يوجد سعر دولار معتمد</b><div class="small">اضغط لتحديده من الإعدادات</div></div></div>`:''}
+  ${c.needsRate?`<div class="alert a noprint" onclick="go('settings')">💱<div class="sp"><b>في مبالغ بالعملة المحلية ولا يوجد سعر دولار معتمد</b><div class="small">اضغط لتحديده من الإعدادات</div></div></div>`:''}
   ${stepper}
   <div data-col="shipments" data-id="${s.id}">${body}</div>${nav}`;
 }
@@ -552,7 +573,7 @@ function step1(s,c){
   const acid=String(s.acid||'').trim();
   return `<datalist id="supList">${sups.map(x=>`<option value="${esc(x)}">`).join('')}</datalist>
   <datalist id="typeList">${types.map(t=>`<option value="${esc(t)}">`).join('')}</datalist>
-  <div class="card"><h3>📝 المعلومات المبدئية</h3><div class="grid g2 fx">
+  <div class="card"><h3>📝 التعاقد مع المورد (الفاتورة المبدئية)</h3><div class="grid g2 fx">
     ${F('اسم الشركة (المورد)','supplier',s.supplier,'text','list="supList" placeholder="اكتب أو اختر من السابق"')}
     ${F('وصف الشحنة (اختياري)','title',s.title,'text','placeholder="مثال: أقمشة"')}
     ${F('رقم الفاتورة المبدئية (PI)','piNo',s.piNo)}
@@ -580,18 +601,24 @@ function step1(s,c){
   <div class="line tot" style="margin-top:10px"><span>القيمة المبدئية</span><b>${fmt(c.goodsInitInv)} ${ic}</b></div>`:''}
   ${extraN?`<div class="small muted" style="margin-top:8px">+ ${extraN} صنف أضيف بالفاتورة النهائية (يظهر بمرحلة النهائي فقط)</div>`:''}
   </div>
+  <div class="card"><h3>💵 الدفعة المقدمة للمورد <span class="sp"></span><button class="btn s" onclick="addRow('transfers',{to:'supplier',phase:'pre'})">+ دفعة</button></h3>
+    <div class="small muted" style="margin-bottom:8px">أجور البنك: مبلغ ثابت (${LOC().name} أو دولار) أو نسبة من قيمة التحويل أو الاتنين.</div>
+    ${payRows(s,c,'supplier','pre')||'<p class="muted small">لم تُسجّل دفعة مقدمة بعد</p>'}
+    ${c.goodsInitInv?`<div class="line"><span>قيمة الفاتورة المبدئية</span>${both(c.goodsInitInv*c.fx,c.rate)}</div>
+    <div class="line tot"><span>المدفوع مقدماً</span><b>${usd(paidPhase(s,c,'pre'))} <span class="small muted">(${fmt(paidPhase(s,c,'pre')/(c.goodsInitInv*c.fx||1)*100,1)}%)</span></b></div>`:''}
+  </div>
   <div class="card"><h3>📝 ملاحظات</h3><textarea data-f="notes">${esc(s.notes)}</textarea></div>`;
 }
 
 /* ---------- ٢) الشحن والتحويلات ---------- */
-function payRows(s,c,to){
-  const ic=s.currency||'USD',tr=(s.transfers||[]).filter(t=>t.to===to);
+function payRows(s,c,to,phase){
+  const ic=s.currency||'USD',tr=(s.transfers||[]).filter(t=>t.to===to&&(!phase||(t.phase||'pre')===phase));
   const curOpts=[...new Set(['USD',ic,'EGP'])];
   return tr.map((t,i)=>{const amtUSD=(t.currency||ic)==='USD'?num(t.amount):(t.currency||ic)==='EGP'?(c.rate?num(t.amount)/c.rate:0):num(t.amount)*c.fx;
     const feeUSD=amtUSD*num(t.feePct)/100+((t.feeCur||'EGP')==='EGP'?(c.rate?num(t.feeFixed)/c.rate:0):num(t.feeFixed));
     return `<div class="item" data-list="transfers" data-lid="${t.id}">
     <div class="h"><b class="muted">${i+1}</b><input type="date" data-f="date" value="${esc(t.date)}" style="max-width:170px"><span class="sp"></span><button class="btn d s" onclick="delRow('transfers','${t.id}')">✕</button></div>
-    <div class="grid g2 k2"><label class="f">المبلغ${N('amount',t.amount)}</label><label class="f">العملة${curSel('currency',t.currency||(to==='agent'?'USD':ic),curOpts)}</label></div>
+    <div class="grid g2 k2"><label class="f">المبلغ${N('amount',t.amount)}</label><label class="f">العملة${curSel('currency',t.currency||(to==='agent'?'USD':to==='broker'?'EGP':ic),curOpts)}</label></div>
     <div class="grid g3 k3" style="margin-top:8px">
       <label class="f">عمولة البنك %${N('feePct',t.feePct,'placeholder="0"')}</label>
       <label class="f">أجور ثابتة${N('feeFixed',t.feeFixed,'placeholder="0"')}</label>
@@ -601,8 +628,8 @@ function payRows(s,c,to){
 }
 function step2(s,c){
   const ag=DB.agents.find(a=>a.id===s.agentId),ic=s.currency||'USD';
-  return `<datalist id="agList">${DB.agents.map(a=>`<option value="${esc(a.name)}">`).join('')}</datalist>
-  <div class="card"><h3>🧑‍✈️ وكيل الشحن وقيمة الشحن</h3><div class="grid g2 fx">
+  return `<datalist id="agList">${DB.agents.filter(a=>kindOf(a)==='shipping').map(a=>`<option value="${esc(a.name)}">`).join('')}</datalist>
+  <div class="card"><h3>🚢 الاتفاق على الشحن</h3><div class="grid g2 fx">
     <label class="f">اسم وكيل الشحن<input id="agName" list="agList" value="${esc(ag?.name||'')}" placeholder="اكتب أو اختر من السابق" autocomplete="off" onchange="setAgent(this.value)"></label>
     <label class="f">هاتف الوكيل<div class="row" style="flex-wrap:nowrap"><input id="agPhone" type="tel" value="${esc(ag?.phone||'')}" placeholder="مثال: 201001234567" onchange="setAgentPhone(this.value)">
       ${ag&&ag.phone?`<a class="btn o s" target="_blank" href="https://wa.me/${String(ag.phone).replace(/\D/g,'')}">💬</a><a class="btn o s" href="tel:${esc(ag.phone)}">📞</a>`:''}</div></label>
@@ -611,22 +638,47 @@ function step2(s,c){
     ${F('الخط الملاحي (اختياري)','shippingLine',s.shippingLine)}
     ${F('رقم الحاوية (اختياري)','containerNo',s.containerNo)}
   </div></div>
-  <div class="card"><h3>💵 تسديدات وكيل الشحن <span class="sp"></span><button class="btn s" onclick="addRow('transfers',{to:'agent',currency:'USD'})">+ دفعة</button></h3>
+`;
+}
+
+function supBalanceLine(c){
+  let txt,col;
+  if(!c.goodsUSD){txt='—';col='inherit'}
+  else if(c.waived){txt='تمت التسوية (سماح '+usd(Math.abs(c.diffUSD))+') ✓';col='var(--green)'}
+  else if(c.remainUSD>0.009){txt='باقي علينا '+usd(c.remainUSD);col='var(--red)'}
+  else if(c.remainUSD<-0.009){txt='لنا عند المورد '+usd(-c.remainUSD);col='var(--blue)'}
+  else{txt='مسدد بالكامل ✓';col='var(--green)'}
+  return `<div class="line tot"><span>رصيد المورد</span><b style="color:${col}">${txt}</b></div>`;
+}
+/* تحويلات المرحلة النهائية: المبلغ النهائي للمورد + مبلغ الشحن للوكيل */
+function paidPhase(s,c,phase){const ic=s.currency||'USD';return (s.transfers||[]).filter(t=>t.to==='supplier'&&(t.phase||'pre')===phase).reduce((a,t)=>{const cu=t.currency||ic;return a+(cu==='USD'?num(t.amount):cu==='EGP'?(c.rate?num(t.amount)/c.rate:0):num(t.amount)*c.fx)},0)}
+function finalPay(s,c){
+  return `  <div class="card"><h3>🏦 تحويل المبلغ النهائي للمورد <span class="sp"></span><button class="btn s" onclick="addRow('transfers',{to:'supplier',phase:'final'})">+ تحويل</button></h3>
+    <div class="small muted" style="margin-bottom:8px">أجور البنك: مبلغ ثابت (${LOC().name} أو دولار) أو نسبة من قيمة التحويل أو الاتنين.</div>
+    ${payRows(s,c,'supplier','final')||'<p class="muted small">لم يُسجّل تحويل نهائي بعد</p>'}
+    <div class="line"><span>قيمة الفاتورة النهائية</span>${both(c.goodsUSD,c.rate)}</div>
+    <div class="line"><span>الدفعة المقدمة</span>${both(paidPhase(s,c,'pre'),c.rate)}</div>
+    <div class="line"><span>التحويل النهائي</span>${both(paidPhase(s,c,'final'),c.rate)}</div>
+    <div class="line"><span>إجمالي المحوّل للمورد</span>${both(c.paidSupUSD,c.rate)}</div>
+    <div class="line"><span>أجور التحويلات</span>${both(c.transferFees,c.rate)}</div>
+    ${supBalanceLine(c)}
+    ${c.hasDiff?`<div class="hl ${c.waived?'':'a'}" style="margin-top:10px">
+      <div class="small" style="margin-bottom:8px">${c.diffUSD>0?`المحوّل <b>أكثر</b> من الفاتورة بـ <b>${usd(c.diffUSD)}</b>`:`المحوّل <b>أقل</b> من الفاتورة بـ <b>${usd(-c.diffUSD)}</b>`} — كيف نعتبر الفرق؟</div>
+      <div class="seg" style="display:flex">
+        <button style="flex:1" class="${s.diffMode==='waive'?'on':''}" onclick="setDiffMode('waive')">سماح</button>
+        <button style="flex:1" class="${s.diffMode==='balance'?'on':''}" onclick="setDiffMode('balance')">${c.diffUSD>0?'رصيد لنا عند المورد':'باقي علينا للمورد'}</button></div>
+      <div class="small muted" style="margin-top:6px">${s.diffMode==='waive'?'✅ التكلفة بتنحسب على المبلغ المحوّل فعلاً ('+usd(c.paidSupUSD)+') والحساب مقفول.':s.diffMode==='balance'?'✅ التكلفة على قيمة الفاتورة، والفرق بيضل بحساب المورد.':'اختار: «سماح» = التكلفة على المحوّل فعلاً · «رصيد» = الفرق بيضل بالحساب'}</div>
+    </div>`:''}
+  </div>
+  <div class="card"><h3>🚢 تسديد مبلغ الشحن للوكيل <span class="sp"></span><button class="btn s" onclick="addRow('transfers',{to:'agent',currency:'USD'})">+ دفعة</button></h3>
     ${payRows(s,c,'agent')||'<p class="muted small">لم تُسجّل أي دفعة للوكيل</p>'}
     <div class="line"><span>قيمة الشحن</span>${both(c.freightUSD,c.rate)}</div>
     <div class="line"><span>المدفوع للوكيل</span>${both(c.agentPaidUSD,c.rate)}</div>
     <div class="line tot"><span>المتبقي للوكيل</span><b style="color:${c.agentRemainUSD>1?'var(--red)':'var(--green)'}">${c.freightUSD?(c.agentRemainUSD>1?usd(c.agentRemainUSD):'مسدد بالكامل ✓'):'—'}</b></div>
   </div>
-  <div class="card"><h3>🏦 التحويلات للمورد <span class="sp"></span><button class="btn s" onclick="addRow('transfers',{to:'supplier'})">+ تحويل</button></h3>
-    <div class="small muted" style="margin-bottom:8px">أجور البنك: مبلغ ثابت (جنيه أو دولار) أو نسبة من قيمة التحويل أو الاتنين.</div>
-    ${payRows(s,c,'supplier')||'<p class="muted small">لم يُسجّل أي تحويل للمورد</p>'}
-    <div class="line"><span>قيمة الفاتورة ${num((s.items||[]).find(i=>num(i.qtyFinal)))?'(النهائية)':'(المبدئية)'}</span>${both(c.goodsUSD,c.rate)}</div>
-    <div class="line"><span>المحوّل للمورد</span>${both(c.paidSupUSD,c.rate)}</div>
-    <div class="line"><span>أجور التحويلات</span>${both(c.transferFees,c.rate)}</div>
-    <div class="line tot"><span>المتبقي للمورد</span><b style="color:${c.remainUSD>1?'var(--red)':'var(--green)'}">${c.goodsUSD?(c.remainUSD>1?usd(c.remainUSD):'مسدد بالكامل ✓'):'—'}</b></div>
-  </div>`;
+`;
 }
-
+function setDiffMode(m){const s=cur();s.diffMode=s.diffMode===m?'':m;DB.save('shipments',s);keepScroll(render)}
 /* ---------- ٣) الفاتورة النهائية ---------- */
 function step3(s,c){
   const ic=s.currency||'USD',items=s.items||[];
@@ -656,14 +708,21 @@ function step3(s,c){
   ${items.length?`<div class="line"><span>القيمة المبدئية</span><b>${fmt(c.goodsInitInv)} ${ic}</b></div>
   <div class="line"><span>القيمة النهائية</span><b>${fmt(c.goodsInv)} ${ic}</b></div>
   <div class="line tot"><span>الفرق</span><b style="color:${c.goodsInv-c.goodsInitInv<0?'var(--red)':'var(--green)'}">${fmt(c.goodsInv-c.goodsInitInv)} ${ic}</b></div>`:''}
-  </div>`;
+  </div>
+  ${finalPay(s,c)}`;
 }
 
 /* ---------- ٤) التخليص ---------- */
 function step4(s,c){
-  const costs=s.costs||[],sd=s.stageDates||{};
-  return `<div class="card"><h3>🛃 أجور التخليص والمصاريف</h3>
-  <div class="small muted" style="margin-bottom:8px">بالجنيه افتراضياً — تتحول للدولار بسعر ${c.locked?'الشحنة المثبت':'اليوم المعتمد'}: <b>${c.rate?fmt(c.rate,2):'غير محدد!'}</b></div>
+  const costs=s.costs||[],sd=s.stageDates||{},br=DB.agents.find(a=>a.id===s.brokerId);
+  return `<datalist id="brList">${DB.agents.filter(a=>kindOf(a)==='broker').map(a=>`<option value="${esc(a.name)}">`).join('')}</datalist>
+  <div class="card"><h3>👔 المخلص الجمركي</h3><div class="grid g2 fx">
+    <label class="f">اسم المخلص<input id="brName" list="brList" value="${esc(br?.name||'')}" placeholder="اكتب أو اختر من السابق" autocomplete="off" onchange="setParty('broker',this.value)"></label>
+    <label class="f">هاتف المخلص<div class="row" style="flex-wrap:nowrap"><input id="brPhone" type="tel" value="${esc(br?.phone||'')}" placeholder="مثال: 201001234567" onchange="setPartyPhone('broker',this.value)">
+      ${br&&br.phone?`<a class="btn o s" target="_blank" href="https://wa.me/${String(br.phone).replace(/\D/g,'')}">💬</a><a class="btn o s" href="tel:${esc(br.phone)}">📞</a>`:''}</div></label>
+  </div></div>
+  <div class="card"><h3>🛃 مبالغ التخليص</h3>
+  <div class="small muted" style="margin-bottom:8px">بالعملة المحلية (${LOC().name}) افتراضياً — تتحول للدولار بسعر ${c.locked?'الشحنة المثبت':'اليوم المعتمد'}: <b>${c.rate?fmt(c.rate,2):'غير محدد!'}</b></div>
   <div class="chips" style="margin-bottom:12px">${COST_TYPES.map(t=>`<span class="chip" onclick="addRow('costs',{type:'${t}'})">+ ${t}</span>`).join('')}</div>
   ${costs.map(x=>{const cu=x.cur||'EGP';const u=cu==='EGP'?(c.rate?num(x.amount)/c.rate:0):num(x.amount);return `<div class="item" data-list="costs" data-lid="${x.id}">
     <div class="h"><select data-f="type" class="sp" style="font-weight:700">${COST_TYPES.map(t=>`<option ${t===x.type?'selected':''}>${t}</option>`).join('')}</select><button class="btn d s" onclick="delRow('costs','${x.id}')">✕</button></div>
@@ -671,10 +730,19 @@ function step4(s,c){
       <label class="f">العملة${curSel('cur',cu,['EGP','USD'])}</label>
       <label class="f">ملاحظة<input data-f="note" value="${esc(x.note)}"></label></div>
     <div class="small muted lv" style="margin-top:4px">= ${cu==='EGP'?usd(u):egp(u*c.rate)}</div></div>`}).join('')}
-  <div class="line"><span>🚢 الشحن</span>${both(c.freightUSD,c.rate)}</div>
-  <div class="line"><span>🏦 أجور التحويلات</span>${both(c.transferFees,c.rate)}</div>
-  <div class="line"><span>🛃 التخليص والمصاريف</span>${both(c.extrasUSD,c.rate)}</div>
-  <div class="line tot"><span>إجمالي المصاريف</span>${both(c.overhead,c.rate)}</div>
+  <div class="line tot"><span>إجمالي مبالغ التخليص</span>${both(c.extrasUSD,c.rate)}</div>
+  </div>
+  <div class="card"><h3>💵 تسديدات المخلص <span class="sp"></span><button class="btn s" onclick="addRow('transfers',{to:'broker',currency:'EGP'})">+ دفعة</button></h3>
+    ${payRows(s,c,'broker')||'<p class="muted small">لم تُسجّل أي دفعة للمخلص</p>'}
+    <div class="line"><span>مبالغ التخليص</span>${both(c.extrasUSD,c.rate)}</div>
+    <div class="line"><span>المدفوع للمخلص</span>${both(c.brokerPaidUSD,c.rate)}</div>
+    <div class="line tot"><span>المتبقي للمخلص</span><b style="color:${c.brokerRemainUSD>0.01?'var(--red)':'var(--green)'}">${c.extrasUSD?(c.brokerRemainUSD>0.01?(c.rate?egp(c.brokerRemainUSD*c.rate):usd(c.brokerRemainUSD)):'مسدد بالكامل ✓'):'—'}</b></div>
+  </div>
+  <div class="card"><h3>➕ إجمالي المصاريف على البضاعة</h3>
+    <div class="line"><span>🚢 الشحن</span>${both(c.freightUSD,c.rate)}</div>
+    <div class="line"><span>🏦 أجور التحويلات</span>${both(c.transferFees,c.rate)}</div>
+    <div class="line"><span>🛃 التخليص</span>${both(c.extrasUSD,c.rate)}</div>
+    <div class="line tot"><span>الإجمالي</span>${both(c.overhead,c.rate)}</div>
   </div>
   <div class="card" style="border:2px solid ${closed(s)?'var(--green)':'var(--amber)'}">
   ${closed(s)?`<h3>✅ تم استلام البضاعة</h3>
@@ -707,12 +775,12 @@ function tabResult(s,c){
     <div class="seg">${segB('value','حسب القيمة')}${segB('qty','حسب الكمية')}</div>
     </div>
   <div class="grid g3" style="margin-bottom:12px">
-    <div class="kpi b"><div class="l">قيمة البضاعة</div><div class="v">${usd(c.goodsUSD,0)}</div><div class="s">${c.rate?egp(c.goodsUSD*c.rate,0):''}</div></div>
+    <div class="kpi b"><div class="l">قيمة البضاعة${c.waived?' (المحوّل)':''}</div><div class="v">${usd(c.goodsCostUSD,0)}</div><div class="s">${c.rate?egp(c.goodsCostUSD*c.rate,0):''}</div></div>
     <div class="kpi a"><div class="l">إجمالي المصاريف</div><div class="v">${usd(c.overhead,0)}</div><div class="s">${c.rate?egp(c.overhead*c.rate,0):''}</div></div>
     <div class="kpi t"><div class="l">نسبة المصاريف</div><div class="v">${fmt(c.uplift,1)}%</div><div class="s">فوق سعر الشراء</div></div>
   </div>
   <div class="card"><h3>📑 تفصيل التكلفة</h3>
-    <div class="line"><span>قيمة البضاعة</span>${both(c.goodsUSD,c.rate)}</div>
+    <div class="line"><span>قيمة البضاعة${c.waived?'<div class="small muted">حسب المحوّل فعلاً (سماح) — الفاتورة '+usd(c.goodsUSD)+'</div>':''}</span>${both(c.goodsCostUSD,c.rate)}</div>
     <div class="line"><span>الشحن</span>${both(c.freightUSD,c.rate)}</div>
     <div class="line"><span>أجور التحويلات</span>${both(c.transferFees,c.rate)}</div>
     ${Object.entries(byType).map(([k,v])=>`<div class="line"><span>${esc(k)}</span>${both(v,c.rate)}</div>`).join('')}
@@ -778,14 +846,21 @@ function dupShipment(){
   DB.save('shipments',c);openShip(c.id,1);toast('تم إنشاء طلبية مكررة');
 }
 /* وكيل الشحن: بيتحفظ اسمه وهاتفه بس — قيمة الشحن لكل شحنة لحالها */
-function setAgent(name){
-  const s=cur();name=String(name||'').trim();
-  if(!name){s.agentId='';DB.save('shipments',s);return deferRender()}
-  let a=DB.agents.find(x=>x.name.trim().toLowerCase()===name.toLowerCase());
-  if(!a){a={id:uid(),name,phone:''};DB.save('agents',a);toast('🧑‍✈️ انحفظ الوكيل «'+name+'» للمرات الجاية')}
-  s.agentId=a.id;DB.save('shipments',s);deferRender();
+const PARTY={agent:{f:'agentId',kind:'shipping',nm:'agName',ph:'agPhone',label:'الوكيل'},broker:{f:'brokerId',kind:'broker',nm:'brName',ph:'brPhone',label:'المخلص'}};
+const kindOf=a=>a.kind||'shipping';
+function setParty(type,name){
+  const P=PARTY[type],s=cur();name=String(name||'').trim();
+  if(!name){s[P.f]='';DB.save('shipments',s);return deferRender()}
+  let a=DB.agents.find(x=>kindOf(x)===P.kind&&x.name.trim().toLowerCase()===name.toLowerCase());
+  if(!a){a={id:uid(),name,phone:'',kind:P.kind};DB.save('agents',a);toast('انحفظ '+P.label+' «'+name+'» للمرات الجاية')}
+  s[P.f]=a.id;DB.save('shipments',s);deferRender();
 }
-function setAgentPhone(v){const s=cur();if(!s.agentId){const n=document.getElementById('agName');if(n&&n.value.trim())setAgent(n.value);else return toast('اكتب اسم الوكيل أولاً')}const a=DB.agents.find(x=>x.id===s.agentId);if(!a)return;a.phone=toEn(v).trim();DB.save('agents',a);deferRender()}
+function setPartyPhone(type,v){
+  const P=PARTY[type],s=cur();
+  if(!s[P.f]){const n=document.getElementById(P.nm);if(n&&n.value.trim())setParty(type,n.value);else return toast('اكتب الاسم أولاً')}
+  const a=DB.agents.find(x=>x.id===s[P.f]);if(!a)return;a.phone=toEn(v).trim();DB.save('agents',a);deferRender();
+}
+const setAgent=n=>setParty('agent',n),setAgentPhone=v=>setPartyPhone('agent',v);
 function deferRender(){clearTimeout(window._rt);window._rt=setTimeout(()=>keepScroll(render),0)}
 
 /* ---------- الأرقام بأي لغة → إنكليزي ---------- */
@@ -793,7 +868,7 @@ const toEn=v=>String(v??'').replace(/[٠-٩]/g,d=>d.charCodeAt(0)-1632).replace(
 document.addEventListener('input',e=>{const el=e.target;if(el.dataset&&el.dataset.num){const v=toEn(el.value).replace(/[^\d.\-]/g,'');if(v!==el.value){const p=el.selectionStart;el.value=v;try{el.setSelectionRange(p,p)}catch(_){}}}});
 /* ---------- Enter = الخانة التالية ---------- */
 document.addEventListener('keydown',e=>{
-  const el=e.target;if(e.key!=='Enter'||!el||el.tagName==='TEXTAREA'||el.tagName==='BUTTON'||el.id==='srch'||el.id==='lgP')return;
+  const el=e.target;if(e.key!=='Enter'||!el||el.tagName==='TEXTAREA'||el.tagName==='BUTTON'||el.id==='srch'||el.id==='lgP'||el.id==='supSrch'||el.id==='itemSrch')return;
   if(!/INPUT|SELECT/.test(el.tagName))return;
   e.preventDefault();
   const all=[...document.querySelectorAll('#app input:not([disabled]):not([type=file]):not([type=checkbox]):not([type=color]),#app select,#app textarea')].filter(x=>x.offsetParent!==null);
@@ -820,8 +895,10 @@ function flushActive(){
   clearTimeout(window._sv);
   if(window._svPending){const p=window._svPending;window._svPending=null;DB.save(p.col,p.obj)}
   const el=document.activeElement;if(!el||!/INPUT|SELECT|TEXTAREA/.test(el.tagName))return;
-  if(el.id==='agName'){const s=cur(),ag=s&&DB.agents.find(a=>a.id===s.agentId);if(s&&el.value.trim()!==(ag?.name||''))setAgent(el.value);return}
-  if(el.id==='agPhone'){const s=cur(),ag=s&&DB.agents.find(a=>a.id===s.agentId);if(ag&&toEn(el.value).trim()!==(ag.phone||''))setAgentPhone(el.value);return}
+  for(const [type,P] of Object.entries(PARTY)){
+    if(el.id===P.nm){const s=cur(),a=s&&DB.agents.find(x=>x.id===s[P.f]);if(s&&el.value.trim()!==(a?.name||''))setParty(type,el.value);return}
+    if(el.id===P.ph){const s=cur(),a=s&&DB.agents.find(x=>x.id===s[P.f]);if(a&&toEn(el.value).trim()!==(a.phone||''))setPartyPhone(type,el.value);return}
+  }
   const r=applyField(el);if(r&&r.changed)DB.save(r.col,r.obj);
 }
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')flushActive()});
@@ -852,34 +929,95 @@ document.addEventListener('input',e=>{
 
 
 /* ======================================================
+   الموردين — مرجع لكل مورد: شحناته وسجل تكلفة أصنافه
+====================================================== */
+const supKey=n=>String(n||'').trim().toLowerCase()||'—';
+function supGroups(){
+  const g={};
+  DB.shipments.forEach(s=>{const k=supKey(s.supplier);(g[k]=g[k]||{name:(s.supplier||'').trim()||'بدون مورد',key:k,list:[]}).list.push(s)});
+  return Object.values(g).map(x=>{
+    const cs=x.list.map(s=>({s,c:calc(s)}));
+    const last=x.list.map(s=>s.stageDates?.[0]||'').sort().pop();
+    return {...x,n:x.list.length,active:x.list.filter(s=>!closed(s)).length,total:cs.reduce((a,y)=>a+y.c.goodsCostUSD,0),
+      owed:cs.reduce((a,y)=>a+Math.max(0,y.c.remainUSD),0),cred:cs.reduce((a,y)=>a+Math.max(0,-y.c.remainUSD),0),last};
+  }).sort((a,b)=>(b.last||'').localeCompare(a.last||''));
+}
+function renderSuppliers(){
+  if(view.sup)return renderSupplier(view.sup);
+  const q=(view.sq||'').trim().toLowerCase();
+  const gs=supGroups().filter(g=>!q||g.name.toLowerCase().includes(q));
+  return `<div class="card noprint"><input id="supSrch" placeholder="🔍 بحث عن مورد..." value="${esc(view.sq||'')}" oninput="view.sq=this.value;clearTimeout(window._sq);window._sq=setTimeout(render,300)"></div>
+  ${gs.length?gs.map(g=>`<div class="card ship" data-k="${esc(g.key)}" onclick="view.sup=this.dataset.k;render();scrollTo(0,0)">
+    <div class="top"><div class="sp"><div class="ttl">🏭 ${esc(g.name)}</div><div class="meta">${g.n} شحنة${g.active?' · '+g.active+' جارية':''}${g.last?' · آخر شراء '+fdate(g.last):''}</div></div>
+    <span class="pill st2">${usd(g.total,0)}</span></div>
+    ${g.owed>0.009||g.cred>0.009?`<div class="row small" style="margin-top:8px">${g.owed>0.009?`<span style="color:var(--red)">علينا: ${usd(g.owed)}</span>`:''}${g.cred>0.009?`<span style="color:var(--blue)">لنا عندهم: ${usd(g.cred)}</span>`:''}</div>`:''}
+  </div>`).join(''):'<div class="empty"><div class="ic">🏭</div>لا يوجد موردين بعد — بينضافوا لحالهم لما تكتب اسم المورد بالشحنة</div>'}`;
+}
+function renderSupplier(key){
+  const g=supGroups().find(x=>x.key===key);if(!g){view.sup=null;return renderSuppliers()}
+  const q=(view.iq||'').trim().toLowerCase();
+  const rows=[];
+  g.list.forEach(s=>{const c=calc(s);c.rows.forEach(r=>rows.push({s,c,r,date:s.stageDates?.[6]||s.stageDates?.[0]||''}))});
+  const fr=rows.filter(x=>!q||((x.r.it.name||'')+' '+(x.r.it.type||'')).toLowerCase().includes(q)).sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+  const ups=g.list.filter(closed).map(s=>calc(s).uplift).filter(x=>x>0);
+  const R=RATE();
+  return `<div class="card"><h3 style="font-size:19px">🏭 ${esc(g.name)}</h3>
+    <div class="grid g4">
+      <div class="kpi t"><div class="l">الشحنات</div><div class="v">${g.n}</div><div class="s">${g.active} جارية</div></div>
+      <div class="kpi b"><div class="l">إجمالي المشتريات</div><div class="v">${usd(g.total,0)}</div><div class="s">${R?egp(g.total*R,0):''}</div></div>
+      <div class="kpi ${g.owed>0.009?'r':g.cred>0.009?'b':'g'}"><div class="l">الرصيد</div><div class="v" style="font-size:18px">${g.owed>0.009?'علينا '+usd(g.owed):g.cred>0.009?'لنا '+usd(g.cred):'مسدد ✓'}</div></div>
+      <div class="kpi a"><div class="l">متوسط المصاريف</div><div class="v">${ups.length?fmt(ups.reduce((a,b)=>a+b,0)/ups.length,1)+'%':'—'}</div><div class="s">فوق سعر الشراء</div></div>
+    </div></div>
+  <div class="card"><h3>🏷️ سجل تكلفة الأصناف</h3>
+    <input id="itemSrch" placeholder="🔍 ابحث عن صنف أو نوع..." value="${esc(view.iq||'')}" oninput="view.iq=this.value;clearTimeout(window._sq);window._sq=setTimeout(render,300)" style="margin-bottom:10px">
+    ${fr.length?`<div class="narrow">${fr.map(({s,c,r,date})=>`<div class="icard" onclick="openShip('${s.id}',5)" style="cursor:pointer">
+      <div class="row"><b class="sp">${esc(r.it.name||'—')}</b><span class="small muted">${esc(r.it.type||'')}</span></div>
+      <div class="row" style="margin-top:6px;align-items:flex-end"><div class="sp"><div class="small muted">تكلفة ${esc(r.it.unit||'الوحدة')}${closed(s)?'':' (تقديرية)'}</div>
+        <div class="big2">${c.rate?egp(r.unitEGP,2):'—'}</div><div class="small"><b>${usd(r.unitUSD,4)}</b></div></div>
+      <div class="small muted" style="text-align:left">${fdate(date)}<br>الكمية: <b>${fmt(r.q)}</b><br>الشراء: ${usd(r.priceUSD,4)}<br>${esc(s.ref)}</div></div></div>`).join('')}</div>
+    <div class="tw wide"><table><thead><tr><th>التاريخ</th><th>الصنف</th><th class="n">الكمية</th><th class="n">سعر الشراء $</th><th class="n">التكلفة $</th><th class="n">التكلفة ${EGP}</th><th class="n">سعر الدولار</th><th>الشحنة</th></tr></thead><tbody>
+      ${fr.map(({s,c,r,date})=>`<tr onclick="openShip('${s.id}',5)" style="cursor:pointer"><td class="small">${fdate(date)}</td><td><b>${esc(r.it.name||'—')}</b><div class="small muted">${esc(r.it.type||'')}</div></td>
+        <td class="n">${fmt(r.q)} ${esc(r.it.unit||'')}</td><td class="n">${fmt(r.priceUSD,4)}</td><td class="n" style="font-weight:800;color:var(--teal)">${fmt(r.unitUSD,4)}</td>
+        <td class="n" style="font-weight:800">${c.rate?fmt(r.unitEGP,2):'—'}</td><td class="n small">${fmt(c.rate,2)}</td><td class="small">${esc(s.ref)}${closed(s)?'':'<div class="muted">تقديرية</div>'}</td></tr>`).join('')}
+    </tbody></table></div>`:'<p class="muted">لا توجد أصناف مطابقة</p>'}
+    <div class="small muted" style="margin-top:8px">«تقديرية» = الشحنة لسا ما استُلمت، والتكلفة ممكن تتغير.</div>
+  </div>
+  <div class="card"><h3>📦 شحنات المورد</h3>${g.list.sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).map(shipCard).join('')}</div>`;
+}
+
+/* ======================================================
    الوكلاء
 ====================================================== */
 function renderAgents(){
+  view.akind=view.akind||'shipping';const K=view.akind;
   const stats=a=>{
-    const sh=DB.shipments.filter(s=>s.agentId===a.id).map(s=>({s,c:calc(s)}));
-    const fr=sh.reduce((x,y)=>x+y.c.freightUSD,0),pd=sh.reduce((x,y)=>x+y.c.agentPaidUSD,0);
-    return {n:sh.length,active:sh.filter(x=>!closed(x.s)).length,freight:fr,paid:pd,remain:fr-pd};
+    const f=K==='broker'?'brokerId':'agentId';
+    const sh=DB.shipments.filter(s=>s[f]===a.id).map(s=>({s,c:calc(s)}));
+    const due=sh.reduce((x,y)=>x+(K==='broker'?y.c.extrasUSD:y.c.freightUSD),0),pd=sh.reduce((x,y)=>x+(K==='broker'?y.c.brokerPaidUSD:y.c.agentPaidUSD),0);
+    return {n:sh.length,active:sh.filter(x=>!closed(x.s)).length,due,paid:pd,remain:due-pd};
   };
-  return `<div class="row" style="margin-bottom:12px"><h2 style="margin:0" class="sp">🧑‍✈️ وكلاء الشحن</h2><button class="btn" onclick="addAgent()">+ وكيل</button></div>
-  ${DB.agents.length?DB.agents.map(a=>{const st=stats(a);return `<div class="card" data-col="agents" data-id="${a.id}">
+  const R=RATE(),money=u=>K==='broker'&&R?egp(u*R,0):usd(u,0);
+  const list=DB.agents.filter(a=>kindOf(a)===K);
+  return `<div class="seg" style="margin-bottom:12px;display:flex"><button style="flex:1" class="${K==='shipping'?'on':''}" onclick="view.akind='shipping';render()">🧑‍✈️ وكلاء الشحن</button><button style="flex:1" class="${K==='broker'?'on':''}" onclick="view.akind='broker';render()">👔 المخلصين</button></div>
+  <div class="row" style="margin-bottom:12px"><span class="sp"></span><button class="btn" onclick="addAgent()">+ ${K==='broker'?'مخلص':'وكيل'}</button></div>
+  ${list.length?list.map(a=>{const st=stats(a);return `<div class="card" data-col="agents" data-id="${a.id}">
     <div class="grid g2 fx">
       <label class="f">الاسم<input data-f="name" value="${esc(a.name)}" style="font-weight:700"></label>
       <label class="f">الهاتف<input data-f="phone" type="tel" value="${esc(a.phone)}" placeholder="مثال: 201001234567"></label>
     </div>
     <div class="grid g4" style="margin-top:10px">
       <div class="kpi"><div class="l">شحنات</div><div class="v" style="font-size:18px">${st.n} <span class="small muted">(${st.active} جارية)</span></div></div>
-      <div class="kpi"><div class="l">إجمالي الشحن</div><div class="v" style="font-size:18px">${usd(st.freight,0)}</div></div>
-      <div class="kpi"><div class="l">المدفوع</div><div class="v" style="font-size:18px">${usd(st.paid,0)}</div></div>
-      <div class="kpi"><div class="l">المتبقي له</div><div class="v" style="font-size:18px;color:${st.remain>1?'var(--red)':'var(--green)'}">${st.remain>1?usd(st.remain,0):'✓ 0'}</div></div>
+      <div class="kpi"><div class="l">${K==='broker'?'إجمالي التخليص':'إجمالي الشحن'}</div><div class="v" style="font-size:18px">${money(st.due)}</div></div>
+      <div class="kpi"><div class="l">المدفوع</div><div class="v" style="font-size:18px">${money(st.paid)}</div></div>
+      <div class="kpi"><div class="l">المتبقي له</div><div class="v" style="font-size:18px;color:${st.remain>0.5?'var(--red)':'var(--green)'}">${st.remain>0.5?money(st.remain):'✓ 0'}</div></div>
     </div>
     <div class="row" style="margin-top:10px">
-      ${a.phone?`<a class="btn o s" href="tel:${esc(a.phone)}">📞</a>`:''}
-      ${a.phone?`<a class="btn o s" target="_blank" href="https://wa.me/${String(a.phone).replace(/\D/g,'')}">💬 واتساب</a>`:''}
+      ${a.phone?`<a class="btn o s" href="tel:${esc(a.phone)}">📞</a><a class="btn o s" target="_blank" href="https://wa.me/${String(a.phone).replace(/\D/g,'')}">💬 واتساب</a>`:''}
       <span class="sp"></span><button class="btn d s" onclick="delAgent('${a.id}')">🗑 حذف</button></div>
-  </div>`}).join(''):'<div class="empty"><div class="ic">🧑‍✈️</div>لا يوجد وكلاء بعد</div>'}`;
+  </div>`}).join(''):`<div class="empty"><div class="ic">${K==='broker'?'👔':'🧑‍✈️'}</div>${K==='broker'?'لا يوجد مخلصين بعد — بينضافوا لحالهم من مرحلة التخليص':'لا يوجد وكلاء بعد — بينضافوا لحالهم من مرحلة الشحن'}</div>`}`;
 }
-function addAgent(){const name=prompt('اسم وكيل الشحن:');if(!name||!name.trim())return;DB.save('agents',{id:uid(),name:name.trim(),phone:''});render()}
-function delAgent(id){if(DB.shipments.some(s=>s.agentId===id)&&!confirm('هذا الوكيل مرتبط بشحنات. حذف على أي حال؟'))return;if(!confirm('تأكيد الحذف؟'))return;DB.remove('agents',id);render()}
+function addAgent(){const K=view.akind||'shipping';const name=prompt(K==='broker'?'اسم المخلص:':'اسم وكيل الشحن:');if(!name||!name.trim())return;DB.save('agents',{id:uid(),name:name.trim(),phone:'',kind:K});render()}
+function delAgent(id){if(DB.shipments.some(s=>s.agentId===id||s.brokerId===id)&&!confirm('هذا الوكيل مرتبط بشحنات. حذف على أي حال؟'))return;if(!confirm('تأكيد الحذف؟'))return;DB.remove('agents',id);render()}
 
 /* ======================================================
    الإعدادات
@@ -896,7 +1034,8 @@ function renderSettings(){
       ${DB.companies.length>1&&c.id!==DB.cid?`<button class="btn d s" onclick="delCompany('${c.id}')">✕</button>`:''}
     </div></div>`).join('')}
     <button class="btn o" onclick="addCompany()">+ إضافة شركة</button></div>
-  <div class="card" style="border:2px solid var(--amber)"><h3>💱 سعر الدولار المعتمد — ${esc(compName())}</h3>
+  <div class="card" style="border:2px solid var(--amber)"><h3>💱 العملة وسعر الدولار — ${esc(compName())}</h3>
+    <label class="f" style="margin-bottom:10px">العملة المحلية للشركة (بلد الشركة)<select onchange="setLoc(this.value,this)">${Object.entries(LOCS).map(([k,v])=>`<option value="${k}" ${k===locCode()?'selected':''}>${v[1]} (${k}) — ${v[0]}</option>`).join('')}</select></label>
     <div class="row"><span>1 دولار =</span><input id="setRate" type="text" inputmode="decimal" data-num="1" value="${esc(CFG.usdRate||'')}" style="max-width:140px;font-size:20px;font-weight:800"><span>${EGP}</span>
     <button class="btn" onclick="saveRate()">اعتماد</button></div>
     <div class="small muted" style="margin-top:8px">يُطبق على الشحنات التي لم تصل (${pend} شحنة حالياً). الشحنات الواصلة تبقى على السعر المثبت وقت وصولها.</div>
@@ -938,6 +1077,11 @@ async function delCompany(id){
   else{DB.saveCompaniesLocal();localStorage.removeItem('shp_data_'+id);localStorage.removeItem('shp_cfg_'+id)}
   render();toast('تم الحذف');
 }
+function setLoc(code,sel){
+  const n=DB.shipments.length;
+  if(n&&!confirm(`تغيير العملة المحلية لـ«${compName()}» إلى ${LOCS[code][1]}؟\nالمبالغ المحلية المسجلة بالشحنات (${n}) رح تنعرض بالعملة الجديدة بنفس الأرقام، وسعر الدولار لازم يتعدل.`)){sel.value=locCode();return}
+  CFG.locCode=code;CFG.usdRate='';saveCfg();render();toast('💱 العملة المحلية: '+LOCS[code][1]+' — حدد سعر الدولار');
+}
 function saveRate(){
   const r=num($('#setRate').value);if(!r)return toast('أدخل سعراً صحيحاً');
   if(r===RATE())return toast('نفس السعر الحالي');
@@ -974,13 +1118,13 @@ const csvCell=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
 function exportCSV(){
   const s=cur(),c=calc(s);
   const rows=[['الشحنة',s.ref,s.title],['المورد',s.supplier],['ACID',s.acid],['تاريخ الشراء',s.stageDates?.[0]],['تاريخ الوصول',s.stageDates?.[6]],['المدة (يوم)',c.dur.total],['سعر الدولار',c.rate],[],
-    ['نوع المنتج','الصنف','الوحدة','الكمية المبدئية','الكمية النهائية','سعر الشراء $','نصيبه من المصاريف $','تكلفة الوحدة $','تكلفة الوحدة جنيه','الإجمالي $'],
+    ['نوع المنتج','الصنف','الوحدة','الكمية المبدئية','الكمية النهائية','سعر الشراء $','نصيبه من المصاريف $','تكلفة الوحدة $','تكلفة الوحدة '+LOC().code,'الإجمالي $'],
     ...c.rows.map(r=>[r.it.type,r.it.name,r.it.unit,r.it.qtyInit,r.it.qtyFinal,r.priceUSD.toFixed(4),r.alloc.toFixed(2),r.unitUSD.toFixed(4),r.unitEGP.toFixed(2),r.totalUSD.toFixed(2)]),
-    [],['قيمة البضاعة $',c.goodsUSD.toFixed(2)],['الشحن $',c.freightUSD.toFixed(2)],['أجور التحويل $',c.transferFees.toFixed(2)],['مصاريف الوصول $',c.extrasUSD.toFixed(2)],['الإجمالي $',c.totalUSD.toFixed(2)],['الإجمالي جنيه',c.totalEGP.toFixed(2)],['نسبة المصاريف %',c.uplift.toFixed(2)]];
+    [],['قيمة البضاعة $',c.goodsUSD.toFixed(2)],['الشحن $',c.freightUSD.toFixed(2)],['أجور التحويل $',c.transferFees.toFixed(2)],['مصاريف الوصول $',c.extrasUSD.toFixed(2)],['الإجمالي $',c.totalUSD.toFixed(2)],['الإجمالي '+LOC().code,c.totalEGP.toFixed(2)],['نسبة المصاريف %',c.uplift.toFixed(2)]];
   download((s.ref||'shipment')+'-costing.csv','\ufeff'+rows.map(r=>r.map(csvCell).join(',')).join('\n'),'text/csv');
 }
 function exportAllCSV(){
-  const h=['الرقم','المورد','الوصف','ACID','المرحلة','قيمة البضاعة $','المتبقي للمورد $','الشحن $','المتبقي للوكيل $','المصاريف $','الإجمالي $','سعر الدولار','الإجمالي جنيه','نسبة المصاريف %','تاريخ الشراء','تاريخ الاستلام','الوكيل'];
+  const h=['الرقم','المورد','الوصف','ACID','المرحلة','قيمة البضاعة $','المتبقي للمورد $','الشحن $','المتبقي للوكيل $','المصاريف $','الإجمالي $','سعر الدولار','الإجمالي '+LOC().code,'نسبة المصاريف %','تاريخ الشراء','تاريخ الاستلام','الوكيل'];
   const rows=DB.shipments.map(s=>{const c=calc(s),ag=DB.agents.find(a=>a.id===s.agentId);return [s.ref,s.supplier,s.title,s.acid,closed(s)?'تم الاستلام':STEPS[stepOf(s)-1].t,c.goodsUSD.toFixed(2),c.remainUSD.toFixed(2),c.freightUSD.toFixed(2),c.agentRemainUSD.toFixed(2),(c.transferFees+c.extrasUSD).toFixed(2),c.totalUSD.toFixed(2),c.rate,c.totalEGP.toFixed(2),c.uplift.toFixed(2),s.stageDates?.[0],s.stageDates?.[6],ag?.name]});
   download(compName()+'-shipments-'+today()+'.csv','\ufeff'+[h,...rows].map(r=>r.map(csvCell).join(',')).join('\n'),'text/csv');
 }
