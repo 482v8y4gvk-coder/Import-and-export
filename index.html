@@ -420,7 +420,7 @@ function restoreFocus(k){if(!k)return;let el=null;
   else{const sel=`[data-f="${k.f}"]`;const scope=k.lid?document.querySelector(`[data-lid="${k.lid}"]`):k.ag?document.querySelector(`[data-col=agents][data-id="${k.ag}"]`):document.getElementById('app');
     el=scope&&[...scope.querySelectorAll(sel)].find(x=>k.lid||!x.closest('[data-lid]'))}
   if(el&&document.activeElement!==el){el.focus({preventScroll:true});if(el.select&&el.tagName==='INPUT'&&el.type!=='date')try{el.select()}catch(_){}}}
-function render(){const fk=focusKey(document.activeElement);_render();restoreFocus(fk);const hd=document.querySelector('header');if(hd&&hd.offsetHeight)document.documentElement.style.setProperty('--hh',hd.offsetHeight+'px')}
+function render(){flushActive();const fk=focusKey(document.activeElement);_render();restoreFocus(fk);const hd=document.querySelector('header');if(hd&&hd.offsetHeight)document.documentElement.style.setProperty('--hh',hd.offsetHeight+'px')}
 function _render(){
   const app=$('#app');
   document.querySelectorAll('nav.bottom button').forEach(b=>b.classList.toggle('on',b.dataset.v===view.v||(view.v==='detail'&&b.dataset.v==='list')));
@@ -551,7 +551,7 @@ function goStep(n){const s=cur();if(!s)return;if(!closed(s)&&n>stepOf(s)){s.step
 
 /* ---------- ١) المعلومات المبدئية ---------- */
 function step1(s,c){
-  const ic=s.currency||'USD',items=s.items||[];
+  const ic=s.currency||'USD',items=(s.items||[]).filter(i=>!i.finalOnly),extraN=(s.items||[]).length-items.length;
   const sups=[...new Set(DB.shipments.map(x=>x.supplier).filter(Boolean))].sort();
   const types=[...new Set(DB.shipments.flatMap(x=>(x.items||[]).map(i=>i.type)).filter(Boolean))];
   const acid=String(s.acid||'').trim();
@@ -579,10 +579,11 @@ function step1(s,c){
       <label class="f">الكمية المبدئية${N('qtyInit',it.qtyInit)}</label>
       <label class="f">الوحدة<input data-f="unit" value="${esc(it.unit)}" placeholder="متر/كغ/قطعة"></label>
       <label class="f">السعر (${ic})${N('price',it.price)}</label></div>
-    <div class="small muted" style="margin-top:6px">القيمة: <b>${fmt(num(it.qtyInit)*num(it.price))} ${ic}</b></div>
+    <div class="small muted lv" style="margin-top:6px">القيمة: <b>${fmt(num(it.qtyInit)*num(it.price))} ${ic}</b></div>
   </div>`).join(''):'<p class="muted">اضغط «+ صنف» لإضافة أول صنف</p>'}
   ${items.length?`<button class="btn o" style="width:100%" onclick="addRow('items',{type:'${esc((items[items.length-1].type||'').replace(/'/g,''))}'})">+ صنف آخر${items[items.length-1].type?' من نفس النوع':''}</button>
   <div class="line tot" style="margin-top:10px"><span>القيمة المبدئية</span><b>${fmt(c.goodsInitInv)} ${ic}</b></div>`:''}
+  ${extraN?`<div class="small muted" style="margin-top:8px">+ ${extraN} صنف أضيف بالفاتورة النهائية (يظهر بمرحلة النهائي فقط)</div>`:''}
   </div>
   <div class="card"><h3>📝 ملاحظات</h3><textarea data-f="notes">${esc(s.notes)}</textarea></div>`;
 }
@@ -601,7 +602,7 @@ function payRows(s,c,to){
       <label class="f">أجور ثابتة${N('feeFixed',t.feeFixed,'placeholder="0"')}</label>
       <label class="f">عملة الأجور${curSel('feeCur',t.feeCur||'EGP',['EGP','USD'])}</label></div>
     <div class="row" style="margin-top:6px"><input data-f="note" value="${esc(t.note)}" placeholder="البنك / ملاحظة" class="sp">
-      ${feeUSD?`<span class="small muted">أجور: <b>${usd(feeUSD)}</b>${c.rate?' = '+egp(feeUSD*c.rate):''}</span>`:''}</div></div>`}).join('');
+      <span class="small muted lv">${feeUSD?`أجور: <b>${usd(feeUSD)}</b>${c.rate?' = '+egp(feeUSD*c.rate):''}`:''}</span></div></div>`}).join('');
 }
 function step2(s,c){
   const ag=DB.agents.find(a=>a.id===s.agentId),ic=s.currency||'USD';
@@ -634,12 +635,24 @@ function step2(s,c){
 /* ---------- ٣) الفاتورة النهائية ---------- */
 function step3(s,c){
   const ic=s.currency||'USD',items=s.items||[];
-  return `<div class="card"><h3>🧾 الفاتورة النهائية</h3>${F('رقم الفاتورة النهائية','invoiceNo',s.invoiceNo)}</div>
-  <div class="card"><h3>📦 الكميات النهائية <span class="sp"></span><button class="btn o s" onclick="addRow('items',{qtyInit:0})">+ صنف جديد</button></h3>
+  const types=[...new Set(DB.shipments.flatMap(x=>(x.items||[]).map(i=>i.type)).filter(Boolean))];
+  return `<datalist id="typeList">${types.map(t=>`<option value="${esc(t)}">`).join('')}</datalist>
+  <div class="card"><h3>🧾 الفاتورة النهائية</h3>${F('رقم الفاتورة النهائية','invoiceNo',s.invoiceNo)}</div>
+  <div class="card"><h3>📦 الكميات النهائية <span class="sp"></span><button class="btn o s" onclick="addRow('items',{finalOnly:true})">+ صنف جديد</button></h3>
   <div class="small muted" style="margin-bottom:8px">اكتب الكمية النهائية جنب المبدئية، وعدّل السعر إذا تغيّر.</div>
-  ${items.length?items.map((it,i)=>{const r=c.rows[i];return `<div class="item" data-list="items" data-lid="${it.id}">
-    <div class="h"><div class="sp">${num(it.qtyInit)||it.name?`<b>${esc(it.name||'—')}</b> <span class="small muted">${esc(it.type||'')}</span>`:`<input data-f="name" value="${esc(it.name)}" placeholder="اسم المنتج">`}</div>
-      ${r.diff?`<span class="diff ${r.diff<0?'neg':'pos'}">${r.diff<0?'نقص':'زيادة'} ${fmt(Math.abs(r.diff))}</span>`:''}</div>
+  ${items.length?items.map((it,i)=>{const r=c.rows[i];return it.finalOnly?`<div class="item" data-list="items" data-lid="${it.id}" style="border-color:var(--teal);background:var(--teal2)">
+    <div class="h"><span class="tag new">أضيف بالنهائي</span><span class="sp"></span><button class="btn d s" onclick="delRow('items','${it.id}')">✕</button></div>
+    <div class="grid g2 k2"><label class="f">نوع المنتج<input data-f="type" list="typeList" value="${esc(it.type)}"></label>
+      <label class="f">اسم المنتج<input data-f="name" value="${esc(it.name)}" style="font-weight:700"></label></div>
+    <div class="grid g3 k3" style="margin-top:8px">
+      <label class="f">الكمية النهائية${N('qtyFinal',it.qtyFinal)}</label>
+      <label class="f">الوحدة<input data-f="unit" value="${esc(it.unit)}" placeholder="متر/كغ/قطعة"></label>
+      <label class="f">السعر (${ic})${N('price',it.price)}</label></div>
+    <div class="small muted lv" style="margin-top:6px">القيمة: <b>${fmt(r.valUSD/(c.fx||1))} ${ic}</b></div>
+  </div>`:`<div class="item" data-list="items" data-lid="${it.id}">
+    <div class="h"><div class="sp"><b>${esc(it.name||'—')}</b> <span class="small muted">${esc(it.type||'')}</span></div>
+      <span class="lv">${r.diff?`<span class="diff ${r.diff<0?'neg':'pos'}">${r.diff<0?'نقص':'زيادة'} ${fmt(Math.abs(r.diff))}</span>`:''}</span>
+      <button class="btn d s" onclick="delRow('items','${it.id}')">✕</button></div>
     <div class="grid g3 k3">
       <label class="f">المبدئية<input value="${fmt(it.qtyInit)} ${esc(it.unit||'')}" disabled style="background:#eef1f5;font-weight:700"></label>
       <label class="f">النهائية${N('qtyFinal',it.qtyFinal,`placeholder="${esc(it.qtyInit)}"`)}</label>
@@ -662,7 +675,7 @@ function step4(s,c){
     <div class="grid g3 k3"><label class="f">المبلغ${N('amount',x.amount)}</label>
       <label class="f">العملة${curSel('cur',cu,['EGP','USD'])}</label>
       <label class="f">ملاحظة<input data-f="note" value="${esc(x.note)}"></label></div>
-    <div class="small muted" style="margin-top:4px">= ${cu==='EGP'?usd(u):egp(u*c.rate)}</div></div>`}).join('')}
+    <div class="small muted lv" style="margin-top:4px">= ${cu==='EGP'?usd(u):egp(u*c.rate)}</div></div>`}).join('')}
   <div class="line"><span>🚢 الشحن</span>${both(c.freightUSD,c.rate)}</div>
   <div class="line"><span>🏦 أجور التحويلات</span>${both(c.transferFees,c.rate)}</div>
   <div class="line"><span>🛃 التخليص والمصاريف</span>${both(c.extrasUSD,c.rate)}</div>
@@ -794,20 +807,54 @@ document.addEventListener('keydown',e=>{
 });
 
 /* ربط الحقول تلقائياً */
-document.addEventListener('change',e=>{
-  const el=e.target;if(!el.dataset||!el.dataset.f)return;
-  const host=el.closest('[data-col]');if(!host)return;
-  const obj=DB[host.dataset.col].find(x=>x.id===host.dataset.id);if(!obj)return;
+function applyField(el){
+  if(!el.dataset||!el.dataset.f)return null;
+  const host=el.closest('[data-col]');if(!host)return null;
+  const obj=DB[host.dataset.col].find(x=>x.id===host.dataset.id);if(!obj)return null;
   let target=obj;const row=el.closest('[data-list]');
   if(row)target=(obj[row.dataset.list]||[]).find(r=>r.id===row.dataset.lid);
-  if(!target)return;
+  if(!target)return null;
   const v=el.type==='checkbox'?el.checked:el.dataset.num?(el.value===''?'':num(el.value)):el.value.trim();
-  const f=el.dataset.f;
-  if(f.includes('.')){const[a,b]=f.split('.');target[a]=target[a]||{};if(v)target[a][b]=v;else delete target[a][b]}
-  else target[f]=v;
-  DB.save(host.dataset.col,obj);pendingRender=false;
+  const f=el.dataset.f;let old;
+  if(f.includes('.')){const[a,b]=f.split('.');target[a]=target[a]||{};old=target[a][b];if(v)target[a][b]=v;else delete target[a][b]}
+  else{old=target[f];target[f]=v}
+  return {col:host.dataset.col,obj,changed:String(old??'')!==String(v??'')};
+}
+/* حفظ فوري لأي خانة مفتوحة قبل أي انتقال (الآيفون ما بيطلع من الخانة لما تكبس زر) */
+function flushActive(){
+  clearTimeout(window._sv);
+  if(window._svPending){const p=window._svPending;window._svPending=null;DB.save(p.col,p.obj)}
+  const el=document.activeElement;if(!el||!/INPUT|SELECT|TEXTAREA/.test(el.tagName))return;
+  if(el.id==='agName'){const s=cur(),ag=s&&DB.agents.find(a=>a.id===s.agentId);if(s&&el.value.trim()!==(ag?.name||''))setAgent(el.value);return}
+  if(el.id==='agPhone'){const s=cur(),ag=s&&DB.agents.find(a=>a.id===s.agentId);if(ag&&toEn(el.value).trim()!==(ag.phone||''))setAgentPhone(el.value);return}
+  const r=applyField(el);if(r&&r.changed)DB.save(r.col,r.obj);
+}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')flushActive()});
+window.addEventListener('pagehide',()=>flushActive());
+document.addEventListener('change',e=>{
+  const r=applyField(e.target);if(!r)return;
+  clearTimeout(window._sv);window._svPending=null;
+  DB.save(r.col,r.obj);pendingRender=false;
   clearTimeout(window._rt);window._rt=setTimeout(()=>keepScroll(render),0); // بعد انتقال التركيز للخانة التالية
 });
+/* الجمع المباشر أثناء الكتابة: تحديث المجاميع بدون إعادة رسم الخانات */
+function liveSync(){
+  if(view.v!=='detail')return;
+  const tmp=document.createElement('div');tmp.innerHTML=renderDetail();
+  const sel='.line,.lv,.kpi,.alert';
+  const a=[...document.querySelectorAll('#app '+sel)],b=[...tmp.querySelectorAll(sel)];
+  if(a.length!==b.length)return;
+  a.forEach((el,i)=>{if(el.innerHTML!==b[i].innerHTML&&!el.querySelector('input,select,textarea'))el.innerHTML=b[i].innerHTML});
+}
+document.addEventListener('input',e=>{
+  const el=e.target;if(!el.dataset||!el.dataset.f)return;
+  const r=applyField(el);if(!r)return;
+  if(el.dataset.num){clearTimeout(window._lv);window._lv=setTimeout(liveSync,80)}
+  // حفظ تلقائي أثناء الكتابة
+  window._svPending={col:r.col,obj:r.obj};clearTimeout(window._sv);
+  window._sv=setTimeout(()=>{const p=window._svPending;window._svPending=null;if(p)DB.save(p.col,p.obj)},600);
+});
+
 
 /* ======================================================
    الوكلاء
