@@ -756,19 +756,23 @@ function step4(s,c){
 function openModal(html){$('#modalHost').innerHTML=`<div class="modal" onclick="if(event.target===this)closeModal()"><div class="box">${html}</div></div>`}
 function closeModal(){$('#modalHost').innerHTML=''}
 /* ---------- ٥) التكاليف ---------- */
-function tabResult(s,c){
+function tabResult(s,c0){
   const ag=DB.agents.find(a=>a.id===s.agentId),sd=s.stageDates||{},R=RATE();
+  const today_=c0.locked&&R&&R!==c0.rate?calc(s,R):null;
+  const showToday=!!today_&&view.rateView==='today';
+  const c=showToday?today_:c0,cmp=today_?(showToday?c0:today_):null; // cmp = السعر الآخر للمقارنة
   const byType={};(s.costs||[]).forEach(x=>{const u=(x.cur||'EGP')==='EGP'?(c.rate?num(x.amount)/c.rate:0):num(x.amount);byType[x.type]=(byType[x.type]||0)+u});
-  const today_=c.locked&&R&&R!==c.rate?calc(s,R):null;
   const am=s.allocMethod||'value';
   const segB=(k,t)=>`<button class="${am===k?'on':''}" onclick="setAlloc('${k}')">${t}</button>`;
   return `<div class="printhead"><h2 style="margin:0">${esc(compName())} — تقرير تكلفة شحنة</h2><div>${esc(s.ref)} · ${esc(s.title)} · المورد: ${esc(s.supplier||'—')} · فاتورة: ${esc(s.invoiceNo||'—')} · ACID: ${esc(s.acid||'—')} ${ag?'· الوكيل: '+esc(ag.name):''} · سعر الدولار: ${fmt(c.rate,2)}</div></div>
   <div class="card ${c.locked?'':'noprint'}"><h3>💱 سعر الدولار للشحنة</h3>
     ${c.locked?`<div class="row"><div class="sp small">مثبت وقت الوصول ${s.lockedAt?'('+fdate(s.lockedAt)+')':''} — لا يتأثر بتغيير السعر في الإعدادات</div>
       <input type="text" inputmode="decimal" data-num="1" data-f="lockedRate" value="${esc(s.lockedRate)}" style="max-width:120px;font-weight:800" class="noprint"></div>
-      ${today_?`<div class="hl a noprint" style="margin-top:8px"><div class="small">لو احتسبت بسعر اليوم (${fmt(R,2)}):</div>
-        <div class="row"><span class="sp">التكلفة الإجمالية</span><b>${egp(today_.totalEGP,0)}</b></div>
-        <div class="row small"><span class="sp">الفرق عن وقت الوصول</span><b style="color:${today_.totalEGP>c.totalEGP?'var(--red)':'var(--green)'}">${today_.totalEGP>c.totalEGP?'+':''}${egp(today_.totalEGP-c.totalEGP,0)}</b></div></div>`:''}`
+      ${today_?`<div class="noprint" style="margin-top:10px"><div class="small muted" style="margin-bottom:6px">اعرض التكلفة:</div>
+        <div class="seg" style="display:flex"><button style="flex:1" class="${!showToday?'on':''}" onclick="view.rateView='';keepScroll(render)">بسعر الاستلام (${fmt(c0.rate,2)})</button>
+        <button style="flex:1" class="${showToday?'on':''}" onclick="view.rateView='today';keepScroll(render)">بسعر اليوم (${fmt(R,2)})</button></div>
+        <div class="hl ${showToday?'a':''} small" style="margin-top:8px">${showToday?'📊 التفاصيل تحت محسوبة <b>بسعر اليوم</b> — للمقارنة فقط، والشحنة بتضل على سعر الاستلام.':'التفاصيل تحت بسعر الاستلام.'}
+          الفرق الإجمالي بين السعرين: <b style="color:${today_.totalEGP>c0.totalEGP?'var(--red)':'var(--green)'}">${today_.totalEGP>c0.totalEGP?'+':''}${egp(today_.totalEGP-c0.totalEGP,0)}</b></div></div>`:''}`
     :`<div class="small">الشحنة لم تصل بعد — تُحسب بالسعر المعتمد الحالي <b>${R?fmt(R,2):'(غير محدد)'}</b>، ويتثبت لما تضغط «استلمت البضاعة» بمرحلة التخليص.</div>`}
   </div>
   <div class="card noprint"><div class="small muted" style="margin-bottom:6px">توزيع المصاريف على الأصناف:</div>
@@ -779,24 +783,25 @@ function tabResult(s,c){
     <div class="kpi a"><div class="l">إجمالي المصاريف</div><div class="v">${usd(c.overhead,0)}</div><div class="s">${c.rate?egp(c.overhead*c.rate,0):''}</div></div>
     <div class="kpi t"><div class="l">نسبة المصاريف</div><div class="v">${fmt(c.uplift,1)}%</div><div class="s">فوق سعر الشراء</div></div>
   </div>
-  <div class="card"><h3>📑 تفصيل التكلفة</h3>
+  <div class="card"><h3>📑 تفصيل التكلفة <span class="sp"></span><span class="tag">${showToday?'بسعر اليوم':'سعر الدولار'} ${fmt(c.rate,2)}</span></h3>
     <div class="line"><span>قيمة البضاعة${c.waived?'<div class="small muted">حسب المحوّل فعلاً (سماح) — الفاتورة '+usd(c.goodsUSD)+'</div>':''}</span>${both(c.goodsCostUSD,c.rate)}</div>
     <div class="line"><span>الشحن</span>${both(c.freightUSD,c.rate)}</div>
     <div class="line"><span>أجور التحويلات</span>${both(c.transferFees,c.rate)}</div>
     ${Object.entries(byType).map(([k,v])=>`<div class="line"><span>${esc(k)}</span>${both(v,c.rate)}</div>`).join('')}
     <div class="line tot"><span>التكلفة الإجمالية</span>${both(c.totalUSD,c.rate)}</div>
   </div>
-  <div class="card"><h3>🏷️ سعر التكلفة لكل صنف</h3>
-  ${c.rows.length?`<div class="narrow">${c.rows.map(r=>`<div class="icard"><div class="row"><b class="sp">${esc(r.it.name||'—')}</b><span class="small muted">${esc(r.it.type||'')}</span></div>
+  <div class="card"><h3>🏷️ سعر التكلفة لكل صنف <span class="sp"></span><span class="tag">${showToday?'بسعر اليوم':'سعر الدولار'} ${fmt(c.rate,2)}</span></h3>
+  ${c.rows.length?`<div class="narrow">${c.rows.map((r,i)=>`<div class="icard"><div class="row"><b class="sp">${esc(r.it.name||'—')}</b><span class="small muted">${esc(r.it.type||'')}</span></div>
     <div class="row" style="margin-top:6px;align-items:flex-end"><div class="sp"><div class="small muted">تكلفة ${esc(r.it.unit||'الوحدة')}</div><div class="big2">${c.rate?egp(r.unitEGP,2):'—'}</div><div class="small"><b>${usd(r.unitUSD,4)}</b></div></div>
-    <div class="small muted" style="text-align:left">الكمية: <b>${fmt(r.q)}</b><br>سعر الشراء: ${usd(r.priceUSD,4)}<br>نصيبه من المصاريف: ${usd(r.alloc)}</div></div></div>`).join('')}
+    <div class="small muted" style="text-align:left">الكمية: <b>${fmt(r.q)}</b><br>سعر الشراء: ${usd(r.priceUSD,4)}<br>نصيبه من المصاريف: ${usd(r.alloc)}</div></div>
+    ${cmp?(()=>{const o=cmp.rows[i];const d=r.unitEGP-o.unitEGP;return `<div class="small" style="margin-top:6px;border-top:1px dashed var(--line);padding-top:6px">${showToday?'بسعر الاستلام':'بسعر اليوم'} (${fmt(cmp.rate,2)}): <b>${egp(o.unitEGP,2)}</b> · ${usd(o.unitUSD,4)} <span style="color:${d>0?'var(--red)':'var(--green)'}">(${showToday?'الفرق':'الفرق'} ${d>0?'+':''}${fmt(showToday?d:-d,2)})</span></div>`})():''}</div>`).join('')}
     <div class="line tot"><span>الإجمالي</span>${both(c.totalUSD,c.rate)}</div></div>`:''}
-  ${c.rows.length?`<div class="tw wide"><table><thead><tr><th>الصنف</th><th class="n">الكمية</th><th class="n">سعر الشراء $</th><th class="n">نصيبه من المصاريف $</th><th class="n">تكلفة الوحدة $</th><th class="n">تكلفة الوحدة ${EGP}</th><th class="n">الإجمالي $</th></tr></thead><tbody>
-  ${c.rows.map(r=>`<tr><td><b>${esc(r.it.name||'—')}</b>${r.it.type?`<div class="small muted">${esc(r.it.type)}</div>`:''}</td>
+  ${c.rows.length?`<div class="tw wide"><table><thead><tr><th>الصنف</th><th class="n">الكمية</th><th class="n">سعر الشراء $</th><th class="n">نصيبه من المصاريف $</th><th class="n">تكلفة الوحدة $</th><th class="n">تكلفة الوحدة ${EGP}</th>${cmp?`<th class="n">${showToday?'بسعر الاستلام':'بسعر اليوم'} ${EGP}</th><th class="n">الفرق</th>`:''}<th class="n">الإجمالي $</th></tr></thead><tbody>
+  ${c.rows.map((r,i)=>`<tr><td><b>${esc(r.it.name||'—')}</b>${r.it.type?`<div class="small muted">${esc(r.it.type)}</div>`:''}</td>
     <td class="n">${fmt(r.q)} ${esc(r.it.unit||'')}</td><td class="n">${fmt(r.priceUSD,4)}</td><td class="n">${fmt(r.alloc)}</td>
     <td class="n" style="font-weight:800;color:var(--teal);font-size:16px">${fmt(r.unitUSD,4)}</td>
-    <td class="n" style="font-weight:800;color:var(--navy);font-size:16px">${c.rate?fmt(r.unitEGP,2):'—'}</td><td class="n">${fmt(r.totalUSD)}</td></tr>`).join('')}
-  <tr style="font-weight:800;background:#f6f8fb"><td>الإجمالي</td><td class="n">${fmt(c.totalQty)}</td><td></td><td class="n">${fmt(c.overhead)}</td><td></td><td class="n">${c.rate?egp(c.totalEGP,0):''}</td><td class="n">${fmt(c.totalUSD)}</td></tr>
+    <td class="n" style="font-weight:800;color:var(--navy);font-size:16px">${c.rate?fmt(r.unitEGP,2):'—'}</td>${cmp?(()=>{const o=cmp.rows[i];const d=showToday?r.unitEGP-o.unitEGP:o.unitEGP-r.unitEGP;return `<td class="n">${fmt(o.unitEGP,2)}</td><td class="n" style="color:${d>0?'var(--red)':'var(--green)'}">${d>0?'+':''}${fmt(d,2)}</td>`})():''}<td class="n">${fmt(r.totalUSD)}</td></tr>`).join('')}
+  <tr style="font-weight:800;background:#f6f8fb"><td>الإجمالي</td><td class="n">${fmt(c.totalQty)}</td><td></td><td class="n">${fmt(c.overhead)}</td><td></td><td class="n">${c.rate?egp(c.totalEGP,0):''}</td>${cmp?`<td class="n">${egp(cmp.totalEGP,0)}</td><td></td>`:''}<td class="n">${fmt(c.totalUSD)}</td></tr>
   </tbody></table></div>`:'<p class="muted">أضف الأصناف أولاً</p>'}
   </div>
   <div class="card"><h3>📅 التواريخ</h3>
