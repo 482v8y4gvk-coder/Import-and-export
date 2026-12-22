@@ -472,7 +472,6 @@ function renderDash(){
   noAcid.forEach(s=>alerts+=`<div class="alert r" onclick="openShip('${s.id}',1)">🆔<div class="sp"><b>${esc(s.title||s.supplier||s.ref)}</b><div class="small">لم يُسجّل رقم ACID بعد</div></div></div>`);
   owedSup.slice(0,6).forEach(s=>alerts+=`<div class="alert b" onclick="openShip('${s.id}',2)">💸<div class="sp"><b>${esc(s.title||s.supplier||s.ref)}</b><div class="small">متبقي للمورد ${usd(C[s.id].remainUSD)}</div></div></div>`);
   owedAg.slice(0,6).forEach(s=>alerts+=`<div class="alert a" onclick="openShip('${s.id}',2)">🧑‍✈️<div class="sp"><b>${esc(s.title||s.supplier||s.ref)}</b><div class="small">متبقي لوكيل الشحن ${usd(C[s.id].agentRemainUSD)}</div></div></div>`);
-  const counts=STEPS.map((_,i)=>active.filter(s=>stepOf(s)===i+1).length);const mx=Math.max(1,...counts,done.length);
   return `
   <div class="grid g3" style="margin-bottom:12px">
     <div class="kpi t"><div class="l">شحنات جارية</div><div class="v">${active.length}</div><div class="s">${done.length} مستلمة</div></div>
@@ -483,10 +482,6 @@ function renderDash(){
     <div class="kpi g"><div class="l">متوسط المصاريف</div><div class="v">${avgUp!=null?fmt(avgUp,1)+'%':'—'}</div><div class="s">للشحنات المستلمة</div></div>
   </div>
   ${alerts?`<div class="card"><h3>🔔 تحتاج انتباهك</h3>${alerts}</div>`:''}
-  <div class="card"><h3>📍 الشحنات حسب المرحلة</h3><div class="bars">
-    ${STEPS.slice(0,4).map((st,i)=>`<div class="bar"><span class="nm">${st.ic} ${st.t}</span><span class="tr"><i style="width:${counts[i]/mx*100}%"></i></span><span class="c">${counts[i]}</span></div>`).join('')}
-    <div class="bar"><span class="nm">✅ تم الاستلام</span><span class="tr"><i style="width:${done.length/mx*100}%;background:var(--green)"></i></span><span class="c">${done.length}</span></div>
-  </div></div>
   <div class="card"><h3>🚚 الشحنات الجارية</h3>${active.length?active.sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).map(shipCard).join(''):'<p class="muted">لا توجد شحنات جارية</p>'}</div>`;
 }
 function shipCard(s){
